@@ -1,10 +1,15 @@
 package world
 
-import "tibia-idle/server/internal/datapack"
+import (
+	"strconv"
+
+	"tibia-idle/server/internal/datapack"
+)
 
 type Pos struct {
 	X int `json:"x"`
 	Y int `json:"y"`
+	Z int `json:"z,omitempty"`
 }
 
 func Abs(v int) int {
@@ -27,45 +32,67 @@ func Manhattan(a, b Pos) int {
 	return Abs(a.X-b.X) + Abs(a.Y-b.Y)
 }
 
-// MapTemplate is shared read-only in memory across all instances of a hunt or hub.
+// MapTemplate is shared in memory across all instances of a hunt or hub.
 type MapTemplate struct {
-	ID       string
-	Name     string
-	Width    int
-	Height   int
-	Tiles    []byte
-	Walkable []bool
-	Layers   [][][]uint32
+	ID            string
+	Name          string
+	Width         int
+	Height        int
+	DefaultZ      int
+	Tiles         []byte
+	Walkable      []bool
+	Layers        [][][]uint32
+	Floors        map[int][][][]uint32
+	FloorWalkable map[int][]bool
 }
 
-func NewMapTemplate(mf *datapack.MapFile, blockingIDs map[uint32]bool) *MapTemplate {
+func NewMapTemplate(mf *datapack.MapFile, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) *MapTemplate {
 	mt := &MapTemplate{
-		ID:       mf.ID,
-		Name:     mf.Name,
-		Width:    mf.Width,
-		Height:   mf.Height,
-		Tiles:    make([]byte, mf.Width*mf.Height),
-		Walkable: make([]bool, mf.Width*mf.Height),
-		Layers:   mf.Layers,
+		ID:            mf.ID,
+		Name:          mf.Name,
+		Width:         mf.Width,
+		Height:        mf.Height,
+		DefaultZ:      mf.DefaultZ,
+		Tiles:         make([]byte, mf.Width*mf.Height),
+		Walkable:      make([]bool, mf.Width*mf.Height),
+		Layers:        mf.Layers,
+		Floors:        make(map[int][][][]uint32),
+		FloorWalkable: make(map[int][]bool),
 	}
+
+	if len(mf.Floors) > 0 {
+		for zStr, grid := range mf.Floors {
+			z, err := strconv.Atoi(zStr)
+			if err != nil {
+				continue
+			}
+			mt.Floors[z] = grid
+			walk := make([]bool, mf.Width*mf.Height)
+			for y := 0; y < mf.Height; y++ {
+				for x := 0; x < mf.Width; x++ {
+					walk[y*mf.Width+x] = isStackWalkable(grid[y][x], blockingIDs, groundIDs, floorChanges)
+				}
+			}
+			mt.FloorWalkable[z] = walk
+		}
+		if defWalk, ok := mt.FloorWalkable[mt.DefaultZ]; ok {
+			mt.Walkable = defWalk
+			mt.Layers = mt.Floors[mt.DefaultZ]
+		}
+		return mt
+	}
+
 	if len(mf.Layers) > 0 {
 		for y := 0; y < mf.Height; y++ {
 			for x := 0; x < mf.Width; x++ {
 				idx := y*mf.Width + x
-				stack := mf.Layers[y][x]
-				walkable := len(stack) > 0
-				for _, cid := range stack {
-					if blockingIDs != nil && blockingIDs[cid] {
-						walkable = false
-						break
-					}
-				}
 				mt.Tiles[idx] = '.'
-				mt.Walkable[idx] = walkable
+				mt.Walkable[idx] = isStackWalkable(mf.Layers[y][x], blockingIDs, groundIDs, floorChanges)
 			}
 		}
 		return mt
 	}
+
 	for y := 0; y < mf.Height; y++ {
 		row := ""
 		if y < len(mf.Tiles) {
@@ -84,6 +111,28 @@ func NewMapTemplate(mf *datapack.MapFile, blockingIDs map[uint32]bool) *MapTempl
 	return mt
 }
 
+func isStackWalkable(stack []uint32, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	// Stairs / ramps / holes are always step-able so the player triggers floorchange
+	for _, cid := range stack {
+		if floorChanges != nil && floorChanges[cid] != "" {
+			return true
+		}
+	}
+	hasGround := len(groundIDs) == 0 // if no ground index loaded, fallback to len(stack) > 0
+	for _, cid := range stack {
+		if groundIDs != nil && groundIDs[cid] {
+			hasGround = true
+		}
+		if blockingIDs != nil && blockingIDs[cid] {
+			return false
+		}
+	}
+	return hasGround
+}
+
 func (m *MapTemplate) InBounds(p Pos) bool {
 	return p.X >= 0 && p.Y >= 0 && p.X < m.Width && p.Y < m.Height
 }
@@ -92,7 +141,50 @@ func (m *MapTemplate) IsWalkable(p Pos) bool {
 	if !m.InBounds(p) {
 		return false
 	}
+	if len(m.FloorWalkable) > 0 {
+		z := p.Z
+		if z == 0 {
+			z = m.DefaultZ
+		}
+		if walk, ok := m.FloorWalkable[z]; ok {
+			return walk[p.Y*m.Width+p.X]
+		}
+		return false
+	}
 	return m.Walkable[p.Y*m.Width+p.X]
+}
+
+func (m *MapTemplate) StackAt(p Pos) []uint32 {
+	if !m.InBounds(p) {
+		return nil
+	}
+	if len(m.Floors) > 0 {
+		z := p.Z
+		if z == 0 {
+			z = m.DefaultZ
+		}
+		if grid, ok := m.Floors[z]; ok {
+			return grid[p.Y][p.X]
+		}
+		return nil
+	}
+	if len(m.Layers) > 0 {
+		return m.Layers[p.Y][p.X]
+	}
+	return nil
+}
+
+func (m *MapTemplate) FloorChangeAt(p Pos, floorChanges map[uint32]string) string {
+	if floorChanges == nil {
+		return ""
+	}
+	stack := m.StackAt(p)
+	for i := len(stack) - 1; i >= 0; i-- {
+		if fc := floorChanges[stack[i]]; fc != "" {
+			return fc
+		}
+	}
+	return ""
 }
 
 func (m *MapTemplate) TileAt(p Pos) byte {
@@ -102,34 +194,29 @@ func (m *MapTemplate) TileAt(p Pos) byte {
 	return m.Tiles[p.Y*m.Width+p.X]
 }
 
-// ToggleDoorAt checks if any top layer on tile p is a closed/open door pair and swaps it.
-// Returns (changed, newLayers, isNowOpen).
-func (m *MapTemplate) ToggleDoorAt(p Pos, blockingIDs map[uint32]bool) (bool, []uint32, bool) {
-	if !m.InBounds(p) || len(m.Layers) == 0 {
+func (m *MapTemplate) ToggleDoorAt(p Pos, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) (bool, []uint32, bool) {
+	if !m.InBounds(p) {
 		return false, nil, false
 	}
-	stack := m.Layers[p.Y][p.X]
+	stack := m.StackAt(p)
 	if len(stack) < 2 {
 		return false, nil, false
 	}
-	// Check top-down for a door item (closed door is blocking, open door is non-blocking at cid+1 or cid+2)
 	for i := len(stack) - 1; i >= 1; i-- {
 		cid := stack[i]
 		if blockingIDs[cid] {
-			// Try opening: cid+1 or cid+2 that is non-blocking
 			for delta := uint32(1); delta <= 2; delta++ {
 				if !blockingIDs[cid+delta] {
 					stack[i] = cid + delta
-					m.recalcWalkable(p, blockingIDs)
+					m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
 					return true, stack, true
 				}
 			}
 		} else {
-			// Try closing: cid-1 or cid-2 that is blocking
 			for delta := uint32(1); delta <= 2; delta++ {
 				if cid > delta && blockingIDs[cid-delta] {
 					stack[i] = cid - delta
-					m.recalcWalkable(p, blockingIDs)
+					m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
 					return true, stack, false
 				}
 			}
@@ -138,14 +225,18 @@ func (m *MapTemplate) ToggleDoorAt(p Pos, blockingIDs map[uint32]bool) (bool, []
 	return false, nil, false
 }
 
-func (m *MapTemplate) recalcWalkable(p Pos, blockingIDs map[uint32]bool) {
-	stack := m.Layers[p.Y][p.X]
-	walkable := len(stack) > 0
-	for _, cid := range stack {
-		if blockingIDs != nil && blockingIDs[cid] {
-			walkable = false
-			break
+func (m *MapTemplate) recalcWalkable(p Pos, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) {
+	stack := m.StackAt(p)
+	w := isStackWalkable(stack, blockingIDs, groundIDs, floorChanges)
+	if len(m.FloorWalkable) > 0 {
+		z := p.Z
+		if z == 0 {
+			z = m.DefaultZ
 		}
+		if walk, ok := m.FloorWalkable[z]; ok {
+			walk[p.Y*m.Width+p.X] = w
+		}
+		return
 	}
-	m.Walkable[p.Y*m.Width+p.X] = walkable
+	m.Walkable[p.Y*m.Width+p.X] = w
 }

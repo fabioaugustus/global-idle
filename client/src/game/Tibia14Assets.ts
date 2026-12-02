@@ -1,4 +1,5 @@
 import { Assets, Rectangle, Texture } from "pixi.js";
+import { Datapack } from "../types";
 
 interface SheetEntry {
   file: string;
@@ -15,7 +16,7 @@ interface Manifest {
   indexFile: string;
 }
 
-interface AppearanceSummary {
+export interface AppearanceSummary {
   id: number;
   name?: string;
   spriteIds?: number[];
@@ -24,6 +25,14 @@ interface AppearanceSummary {
   patternHeight?: number;
   patternDepth?: number;
   layers?: number;
+  animated?: boolean;
+  ground?: boolean;
+  clip?: boolean;
+  bottom?: boolean;
+  top?: boolean;
+  shiftX?: number;
+  shiftY?: number;
+  elevation?: number;
 }
 
 interface AppearancesIndex {
@@ -141,6 +150,11 @@ export class Tibia14AssetManager {
     return subTex;
   }
 
+  public getObjectMeta(clientId: number): AppearanceSummary | null {
+    if (!this.index) return null;
+    return this.index.objects[String(clientId)] ?? null;
+  }
+
   public getObjectTexture(clientId: number, wx = 0, wy = 0, animTick = 0): Texture | null {
     if (!this.index) return null;
     const app = this.index.objects[String(clientId)];
@@ -155,7 +169,7 @@ export class Tibia14AssetManager {
 
     const px = ((wx % pWidth) + pWidth) % pWidth;
     const py = ((wy % pHeight) + pHeight) % pHeight;
-    const phase = numPhases > 1 ? ((animTick % numPhases) + numPhases) % numPhases : 0;
+    const phase = app.animated && numPhases > 1 ? ((animTick % numPhases) + numPhases) % numPhases : 0;
 
     const idx = phase * spritesPerPhase + (py * pWidth + px) * layers;
     const sid = app.spriteIds[idx] ?? app.spriteIds[0];
@@ -302,6 +316,122 @@ export class Tibia14AssetManager {
     const url = canvas.toDataURL();
     this.itemDataURLs.set(clientId, url);
     return url;
+  }
+
+  /**
+   * Preloads all spritesheets required by the active datapack (maps, items, monsters, hero outfit)
+   * and warms UI item icons before entering the game viewport.
+   */
+  public async preloadForDatapack(
+    dp: Datapack,
+    onProgress?: (loaded: number, total: number, label: string) => void
+  ): Promise<void> {
+    onProgress?.(0, 1, "Carregando índice de appearances (Tibia 14)...");
+    const ok = await this.init();
+    if (!ok || !this.index) return;
+
+    const spriteIds = new Set<number>();
+    const addObject = (cid: number) => {
+      const app = this.index?.objects[String(cid)];
+      if (!app?.spriteIds) return;
+      for (const sid of app.spriteIds) {
+        if (sid > 0) spriteIds.add(sid);
+      }
+    };
+    const addOutfit = (oid: number) => {
+      const app = this.index?.outfits[String(oid)];
+      if (!app) return;
+      for (const sid of app.spriteIds ?? []) {
+        if (sid > 0) spriteIds.add(sid);
+      }
+      for (const sid of app.walkSpriteIds ?? []) {
+        if (sid > 0) spriteIds.add(sid);
+      }
+    };
+
+    // 1. Classic terrain IDs
+    for (const cid of [106, 431, 1030, 4609, 1949]) addObject(cid);
+
+    // 2. All OTBM multi-layer & multi-floor map Client IDs
+    for (const mf of Object.values(dp.maps ?? {})) {
+      if (mf.layers) {
+        for (const row of mf.layers) {
+          if (!row) continue;
+          for (const stack of row) {
+            if (!stack) continue;
+            for (const cid of stack) addObject(cid);
+          }
+        }
+      }
+      if (mf.floors) {
+        for (const grid of Object.values(mf.floors)) {
+          if (!grid) continue;
+          for (const row of grid) {
+            if (!row) continue;
+            for (const stack of row) {
+              if (!stack) continue;
+              for (const cid of stack) addObject(cid);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. All datapack items
+    const itemClientIds: number[] = [];
+    for (const it of Object.values(dp.items ?? {})) {
+      if (it.clientId > 0) {
+        addObject(it.clientId);
+        itemClientIds.push(it.clientId);
+      }
+    }
+
+    // 4. Hero outfit + all monster outfits
+    addOutfit(128);
+    for (const oid of [21, 56, 26, 192, 271, 34]) addOutfit(oid);
+    const monsters = (dp as unknown as { monsters?: Record<string, { outfitId?: number }> }).monsters;
+    if (monsters) {
+      for (const m of Object.values(monsters)) {
+        if (m.outfitId) addOutfit(m.outfitId);
+      }
+    }
+
+    // Resolve unique spritesheet PNG files
+    const sheetFiles = new Set<string>();
+    for (const sid of spriteIds) {
+      const sh = this.findSheet(sid);
+      if (sh && !this.loadedSheets.has(sh.file)) {
+        sheetFiles.add(sh.file);
+      }
+    }
+
+    const files = Array.from(sheetFiles);
+    const total = Math.max(1, files.length);
+    let done = 0;
+    onProgress?.(0, total, `Pré-carregando ${files.length} spritesheets do Tibia 14...`);
+
+    const CONCURRENCY = 8;
+    for (let i = 0; i < files.length; i += CONCURRENCY) {
+      const batch = files.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        batch.map(async (file) => {
+          try {
+            const tex = await Assets.load<Texture>(`/assets/tibia14/${file}`);
+            tex.source.scaleMode = "nearest";
+            this.loadedSheets.set(file, tex);
+          } catch {
+            // ignore missing sheet
+          } finally {
+            done++;
+            onProgress?.(done, total, `Pré-carregando spritesheets (${done}/${total})...`);
+          }
+        })
+      );
+    }
+
+    // Warm UI item icons so Equipment / Backpack / Shop render immediately
+    onProgress?.(total, total, "Preparando ícones de itens...");
+    await Promise.all(itemClientIds.map((cid) => this.getObjectDataURL(cid)));
   }
 }
 

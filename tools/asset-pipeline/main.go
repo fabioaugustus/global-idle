@@ -47,10 +47,17 @@ type AppearanceSummary struct {
 	PatternHeight uint32   `json:"patternHeight,omitempty"`
 	PatternDepth  uint32   `json:"patternDepth,omitempty"`
 	Layers        uint32   `json:"layers,omitempty"`
+	Animated      bool     `json:"animated,omitempty"`
 	Blocking      bool     `json:"blocking,omitempty"`
 	Ground        bool     `json:"ground,omitempty"`
+	Clip          bool     `json:"clip,omitempty"`
+	Bottom        bool     `json:"bottom,omitempty"`
+	Top           bool     `json:"top,omitempty"`
 	Stackable     bool     `json:"stackable,omitempty"`
 	Pickupable    bool     `json:"pickupable,omitempty"`
+	ShiftX        int32    `json:"shiftX,omitempty"`
+	ShiftY        int32    `json:"shiftY,omitempty"`
+	Elevation     uint32   `json:"elevation,omitempty"`
 }
 
 type AppearancesIndex struct {
@@ -469,6 +476,13 @@ func parseSpriteInfo(b []byte, out *AppearanceSummary, isWalk bool) {
 				packed = packed[k:]
 			}
 			b = b[m:]
+		case num == 6 && typ == protowire.BytesType:
+			_, m := protowire.ConsumeBytes(b)
+			if m < 0 {
+				return
+			}
+			out.Animated = true
+			b = b[m:]
 		default:
 			m := protowire.ConsumeFieldValue(num, typ, b)
 			if m < 0 {
@@ -497,17 +511,95 @@ func parseFlags(b []byte, out *AppearanceSummary) {
 		switch num {
 		case 1:
 			out.Ground = true
+		case 2:
+			out.Clip = true
+		case 3:
+			out.Bottom = true
+		case 4:
+			out.Top = true
 		case 6:
 			out.Stackable = true
 		case 13:
 			out.Blocking = true
 		case 18:
 			out.Pickupable = true
+		case 26:
+			if typ == protowire.BytesType {
+				sb, m := protowire.ConsumeBytes(b)
+				if m < 0 {
+					return
+				}
+				parseShift(sb, out)
+				b = b[m:]
+				continue
+			}
+		case 27:
+			if typ == protowire.BytesType {
+				hb, m := protowire.ConsumeBytes(b)
+				if m < 0 {
+					return
+				}
+				parseHeight(hb, out)
+				b = b[m:]
+				continue
+			}
 		}
 		m := protowire.ConsumeFieldValue(num, typ, b)
 		if m < 0 {
 			return
 		}
 		b = b[m:]
+	}
+}
+
+func parseShift(b []byte, out *AppearanceSummary) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			break
+		}
+		b = b[n:]
+		if typ == protowire.VarintType {
+			v, m := protowire.ConsumeVarint(b)
+			if m < 0 {
+				return
+			}
+			if num == 1 {
+				out.ShiftX = int32(v)
+			} else if num == 2 {
+				out.ShiftY = int32(v)
+			}
+			b = b[m:]
+		} else {
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return
+			}
+			b = b[m:]
+		}
+	}
+}
+
+func parseHeight(b []byte, out *AppearanceSummary) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			break
+		}
+		b = b[n:]
+		if num == 1 && typ == protowire.VarintType {
+			v, m := protowire.ConsumeVarint(b)
+			if m < 0 {
+				return
+			}
+			out.Elevation = uint32(v)
+			b = b[m:]
+		} else {
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return
+			}
+			b = b[m:]
+		}
 	}
 }

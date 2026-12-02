@@ -5,6 +5,7 @@ import { GameViewport } from "./game/GameViewport";
 import { RightSidebar } from "./ui/RightSidebar";
 import { ItemSprite } from "./ui/ItemSprite";
 import { HelperModal } from "./ui/HelperModal";
+import { tibia14Assets } from "./game/Tibia14Assets";
 
 const API_BASE = "http://127.0.0.1:8080";
 const WS_BASE = "ws://127.0.0.1:8080/ws";
@@ -12,6 +13,12 @@ const WS_BASE = "ws://127.0.0.1:8080/ws";
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(null);
   const [datapack, setDatapack] = useState<Datapack | null>(null);
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [loadProgress, setLoadProgress] = useState<{ done: number; total: number; label: string }>({
+    done: 0,
+    total: 1,
+    label: "Conectando ao servidor...",
+  });
   const [state, setState] = useState<StatePacket | null>(null);
   const [logs, setLogs] = useState<string[]>(["Welcome to Tibia Idle!"]);
   const [showHunts, setShowHunts] = useState(false);
@@ -30,12 +37,23 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!token) return;
     let active = true;
+    setAssetsReady(false);
 
-    fetch(`${API_BASE}/api/datapack`)
-      .then((r) => r.json())
-      .then((dp: Datapack) => {
-        if (active) setDatapack(dp);
-      });
+    (async () => {
+      try {
+        setLoadProgress({ done: 0, total: 1, label: "Baixando datapack do servidor..." });
+        const dp: Datapack = await fetch(`${API_BASE}/api/datapack`).then((r) => r.json());
+        if (!active) return;
+        setDatapack(dp);
+
+        await tibia14Assets.preloadForDatapack(dp, (done, total, label) => {
+          if (active) setLoadProgress({ done, total, label });
+        });
+        if (active) setAssetsReady(true);
+      } catch {
+        if (active) setAssetsReady(true);
+      }
+    })();
 
     const ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`);
     wsRef.current = ws;
@@ -50,8 +68,12 @@ export const App: React.FC = () => {
         setDatapack((prev) => {
           if (!prev) return prev;
           const m = prev.maps[msg.mapId];
-          if (!m?.layers || !m.layers[msg.y]) return prev;
-          m.layers[msg.y][msg.x] = msg.layers;
+          if (!m) return prev;
+          if (m.floors && msg.z && m.floors[msg.z]?.[msg.y]) {
+            m.floors[msg.z][msg.y][msg.x] = msg.layers;
+          } else if (m.layers && m.layers[msg.y]) {
+            m.layers[msg.y][msg.x] = msg.layers;
+          }
           return { ...prev, maps: { ...prev.maps, [msg.mapId]: { ...m } } };
         });
       } else if (msg.type === "offline_report") {
@@ -91,10 +113,28 @@ export const App: React.FC = () => {
     return <LoginScreen apiBase={API_BASE} onAuthenticated={setToken} />;
   }
 
-  if (!state || !datapack) {
+  if (!state || !datapack || !assetsReady) {
+    const pct = Math.min(100, Math.round((loadProgress.done / Math.max(1, loadProgress.total)) * 100));
     return (
       <div className="login-wrapper">
-        <div className="tibia-bevel" style={{ padding: 16 }}>Loading world state...</div>
+        <img
+          src="/assets/tibia14-ui/images/skin/classic/client-dragon-logo-regular.png"
+          alt="Tibia"
+          style={{ height: 68, imageRendering: "pixelated" }}
+        />
+        <div className="tibia-dialog" style={{ width: 340 }}>
+          <div className="tibia-window-title">
+            <span>Pré-carregando Sprites (Tibia 14)</span>
+            <span style={{ color: "#f0d040" }}>{pct}%</span>
+          </div>
+          <div className="tibia-window-body" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ fontSize: 10, color: "#ddd" }}>{loadProgress.label}</div>
+            <div className="bar-track" style={{ height: 14 }}>
+              <div className="bar-fill" style={{ width: `${pct}%`, background: "#2ca63b" }} />
+              <div className="bar-text">{pct}%</div>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }

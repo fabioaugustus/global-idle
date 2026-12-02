@@ -34,6 +34,7 @@ type EntityState struct {
 	OutfitID  uint32 `json:"outfitId,omitempty"`
 	X         int    `json:"x"`
 	Y         int    `json:"y"`
+	Z         int    `json:"z"`
 	Dir       string `json:"dir"`
 	HP        int    `json:"hp"`
 	MaxHP     int    `json:"maxHp"`
@@ -135,26 +136,31 @@ type Manager struct {
 }
 
 func NewManager(dp *datapack.Datapack, store *db.Store, tickInterval time.Duration, maxOfflineH float64) *Manager {
-	// If canary.otbm is present, load Montag sample city as the live Open Hub!
+	// If canary.otbm is present, load Montag sample city floors z=4..10 as the live Open Hub!
 	if dp.OTBMPath != "" {
-		if reg, err := world.LoadOTBMRegion(dp.OTBMPath, 0, 0, 0, 40, 30); err == nil {
-			hubName := "Montag Hub (OTBM)"
-			if len(reg.Towns) > 0 {
-				hubName = reg.Towns[0].Name + " Hub"
+		if mf, err := world.LoadOTBMMultiFloor(dp.OTBMPath, 4, 10, 0, 0, 40, 30); err == nil {
+			hubName := "Montag Hub"
+			if len(mf.Towns) > 0 {
+				hubName = mf.Towns[0].Name + " Hub"
+			}
+			floorsMap := make(map[string][][][]uint32, len(mf.Floors))
+			for z, grid := range mf.Floors {
+				floorsMap[strconv.Itoa(z)] = grid
 			}
 			dp.Maps["hub"] = &datapack.MapFile{
-				ID:     "hub",
-				Name:   hubName,
-				Width:  reg.Width,
-				Height: reg.Height,
-				Layers: reg.Layers,
+				ID:       "hub",
+				Name:     hubName,
+				Width:    mf.Width,
+				Height:   mf.Height,
+				DefaultZ: mf.DefaultZ,
+				Floors:   floorsMap,
 			}
 		}
 	}
 
 	maps := make(map[string]*world.MapTemplate, len(dp.Maps))
 	for id, mf := range dp.Maps {
-		maps[id] = world.NewMapTemplate(mf, dp.BlockingIDs)
+		maps[id] = world.NewMapTemplate(mf, dp.BlockingIDs, dp.GroundIDs, dp.FloorChanges)
 	}
 	m := &Manager{
 		DP:           dp,
@@ -239,9 +245,13 @@ func (m *Manager) EnterHub(ps *PlayerSession) {
 		ps.Instance.Stop()
 		ps.Instance = nil
 	}
-	hubSpawn := world.Pos{X: 10, Y: 8}
+	hubSpawn := world.Pos{X: 10, Y: 8, Z: 7}
 	if hubMap, ok := m.Maps["hub"]; ok {
-		hubSpawn = world.Pos{X: hubMap.Width / 2, Y: hubMap.Height / 2}
+		z := hubMap.DefaultZ
+		if z == 0 {
+			z = 7
+		}
+		hubSpawn = world.Pos{X: hubMap.Width / 2, Y: hubMap.Height / 2, Z: z}
 	}
 	ps.mu.Lock()
 	ps.Char.ActiveHunt = ""
@@ -336,10 +346,10 @@ func (m *Manager) MovePlayerManual(ps *PlayerSession, dx, dy int) {
 		return
 	}
 
-	next := world.Pos{X: ps.Pos.X + dx, Y: ps.Pos.Y + dy}
+	next := world.Pos{X: ps.Pos.X + dx, Y: ps.Pos.Y + dy, Z: ps.Pos.Z}
 	ps.Dir = dirFromDelta(dx, dy)
 	if mt.IsWalkable(next) {
-		ps.Pos = next
+		ps.Pos = m.applyFloorChange(mt, ps, next)
 	}
 	ps.mu.Unlock()
 
@@ -361,15 +371,56 @@ func (m *Manager) MovePlayerToward(ps *PlayerSession, tx, ty int) {
 		ps.mu.Unlock()
 		return
 	}
-	next := world.FindNextStep(mt, ps.Pos, world.Pos{X: tx, Y: ty}, nil, false)
+	next := world.FindNextStep(mt, ps.Pos, world.Pos{X: tx, Y: ty, Z: ps.Pos.Z}, nil, false)
 	if next != ps.Pos {
 		ps.Dir = dirFromDelta(next.X-ps.Pos.X, next.Y-ps.Pos.Y)
-		ps.Pos = next
+		ps.Pos = m.applyFloorChange(mt, ps, next)
 	}
 	ps.mu.Unlock()
 	if isHub {
 		m.broadcastHubState()
 	}
+}
+
+func (m *Manager) applyFloorChange(mt *world.MapTemplate, ps *PlayerSession, landed world.Pos) world.Pos {
+	fc := mt.FloorChangeAt(landed, m.DP.FloorChanges)
+	if fc == "" || len(mt.Floors) == 0 {
+		return landed
+	}
+	dest := landed
+	switch fc {
+	case "north", "northalt":
+		dest.Z--
+		dest.Y--
+	case "south", "southalt":
+		dest.Z--
+		dest.Y++
+	case "east", "eastalt":
+		dest.Z--
+		dest.X++
+	case "west", "westalt":
+		dest.Z--
+		dest.X--
+	case "up":
+		dest.Z--
+	case "down":
+		dest.Z++
+		// If landing directly on another stair/hole on z+1, step 1 tile south/north/east/west
+		if !mt.IsWalkable(dest) || mt.FloorChangeAt(dest, m.DP.FloorChanges) != "" {
+			for _, off := range [4][2]int{{0, 1}, {0, -1}, {1, 0}, {-1, 0}} {
+				cand := world.Pos{X: dest.X + off[0], Y: dest.Y + off[1], Z: dest.Z}
+				if mt.IsWalkable(cand) && mt.FloorChangeAt(cand, m.DP.FloorChanges) == "" {
+					dest = cand
+					break
+				}
+			}
+		}
+	}
+	if mt.IsWalkable(dest) {
+		ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Changed floor to z=%d.", dest.Z))
+		return dest
+	}
+	return landed
 }
 
 func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
@@ -381,7 +432,7 @@ func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
 	} else {
 		mt = m.Maps["hub"]
 	}
-	target := world.Pos{X: tx, Y: ty}
+	target := world.Pos{X: tx, Y: ty, Z: ps.Pos.Z}
 	if mt == nil || !mt.InBounds(target) {
 		ps.mu.Unlock()
 		return
@@ -395,13 +446,28 @@ func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
 		}
 		return
 	}
-	changed, newLayers, opened := mt.ToggleDoorAt(target, m.DP.BlockingIDs)
+
+	// Check if right-clicked tile is a ladder/sewer/stair
+	if fc := mt.FloorChangeAt(target, m.DP.FloorChanges); fc != "" {
+		newPos := m.applyFloorChange(mt, ps, target)
+		if newPos != target {
+			ps.Pos = newPos
+			ps.mu.Unlock()
+			if isHub {
+				m.broadcastHubState()
+			}
+			return
+		}
+	}
+
+	changed, newLayers, opened := mt.ToggleDoorAt(target, m.DP.BlockingIDs, m.DP.GroundIDs, m.DP.FloorChanges)
 	if changed {
 		if opened {
 			ps.PendingLogs = append(ps.PendingLogs, "You opened the door.")
 		} else {
 			ps.PendingLogs = append(ps.PendingLogs, "You closed the door.")
 		}
+		zKey := strconv.Itoa(target.Z)
 		ps.mu.Unlock()
 		// Broadcast tile update to clients
 		updatePkt := map[string]any{
@@ -409,6 +475,7 @@ func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
 			"mapId":  mt.ID,
 			"x":      tx,
 			"y":      ty,
+			"z":      zKey,
 			"layers": newLayers,
 		}
 		if isHub {
@@ -547,6 +614,7 @@ func (m *Manager) broadcastHubState() {
 			OutfitID:  128,
 			X:         ps.Pos.X,
 			Y:         ps.Pos.Y,
+			Z:         ps.Pos.Z,
 			Dir:       ps.Dir,
 			HP:        ps.Char.HP,
 			MaxHP:     ps.Char.MaxHP,

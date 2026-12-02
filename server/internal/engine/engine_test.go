@@ -22,7 +22,7 @@ func TestAStarPathfinding(t *testing.T) {
 			".....",
 		},
 	}
-	mt := world.NewMapTemplate(mf, nil)
+	mt := world.NewMapTemplate(mf, nil, nil, nil)
 	step := world.FindNextStep(mt, world.Pos{X: 2, Y: 0}, world.Pos{X: 2, Y: 2}, nil, false)
 	if step == (world.Pos{X: 2, Y: 0}) || !mt.IsWalkable(step) {
 		t.Fatalf("expected valid walkable step around wall, got %+v", step)

@@ -128,6 +128,156 @@ func parseOTBMTree(raw []byte) (*otbmNode, error) {
 	return root, nil
 }
 
+type OTBMMultiFloor struct {
+	OriginX  int
+	OriginY  int
+	DefaultZ int
+	Width    int
+	Height   int
+	Towns    []OTBMTown
+	Floors   map[int][][][]uint32
+}
+
+// LoadOTBMMultiFloor parses an OTBM file and extracts floors [minZ..maxZ] in one pass.
+func LoadOTBMMultiFloor(path string, minZ, maxZ, originX, originY, width, height int) (*OTBMMultiFloor, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := parseOTBMTree(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	var mapData *otbmNode
+	for _, ch := range root.children {
+		if ch.typ == otbmMapData {
+			mapData = ch
+			break
+		}
+	}
+	if mapData == nil {
+		return nil, fmt.Errorf("OTBM_MAP_DATA node not found")
+	}
+
+	var towns []OTBMTown
+	for _, ch := range mapData.children {
+		if ch.typ != otbmTowns {
+			continue
+		}
+		for _, tn := range ch.children {
+			if tn.typ != otbmTown || len(tn.props) < 11 {
+				continue
+			}
+			p := tn.props
+			id := binary.LittleEndian.Uint32(p[0:4])
+			nameLen := int(binary.LittleEndian.Uint16(p[4:6]))
+			if 6+nameLen+5 > len(p) {
+				continue
+			}
+			name := string(p[6 : 6+nameLen])
+			off := 6 + nameLen
+			towns = append(towns, OTBMTown{
+				ID:      id,
+				Name:    name,
+				TempleX: int(binary.LittleEndian.Uint16(p[off : off+2])),
+				TempleY: int(binary.LittleEndian.Uint16(p[off+2 : off+4])),
+				TempleZ: int(p[off+4]),
+			})
+		}
+	}
+
+	defaultZ := 7
+	if originX == 0 && originY == 0 && len(towns) > 0 {
+		originX = towns[0].TempleX - width/2
+		originY = towns[0].TempleY - height/2
+		defaultZ = towns[0].TempleZ
+	}
+
+	floors := make(map[int][][][]uint32, maxZ-minZ+1)
+	for z := minZ; z <= maxZ; z++ {
+		grid := make([][][]uint32, height)
+		for y := 0; y < height; y++ {
+			grid[y] = make([][]uint32, width)
+		}
+		floors[z] = grid
+	}
+
+	for _, area := range mapData.children {
+		if area.typ != otbmTileArea || len(area.props) < 5 {
+			continue
+		}
+		baseX := int(binary.LittleEndian.Uint16(area.props[0:2]))
+		baseY := int(binary.LittleEndian.Uint16(area.props[2:4]))
+		baseZ := int(area.props[4])
+		if baseZ < minZ || baseZ > maxZ {
+			continue
+		}
+		if baseX+255 < originX || baseX >= originX+width || baseY+255 < originY || baseY >= originY+height {
+			continue
+		}
+
+		grid := floors[baseZ]
+		for _, tn := range area.children {
+			if (tn.typ != otbmTile && tn.typ != otbmHouseTile) || len(tn.props) < 2 {
+				continue
+			}
+			lx := baseX + int(tn.props[0]) - originX
+			ly := baseY + int(tn.props[1]) - originY
+			if lx < 0 || ly < 0 || lx >= width || ly >= height {
+				continue
+			}
+
+			off := 2
+			if tn.typ == otbmHouseTile {
+				off += 4
+			}
+
+			var stack []uint32
+			for off < len(tn.props) {
+				attr := tn.props[off]
+				off++
+				switch attr {
+				case otbmAttrTileFlags:
+					off += 4
+				case otbmAttrItem:
+					if off+2 <= len(tn.props) {
+						groundID := uint32(binary.LittleEndian.Uint16(tn.props[off : off+2]))
+						if groundID > 0 {
+							stack = append(stack, groundID)
+						}
+					}
+					off += 2
+				default:
+					off = len(tn.props)
+				}
+			}
+
+			for _, itemNode := range tn.children {
+				if itemNode.typ != otbmItem || len(itemNode.props) < 2 {
+					continue
+				}
+				itemID := uint32(binary.LittleEndian.Uint16(itemNode.props[0:2]))
+				if itemID > 0 {
+					stack = append(stack, itemID)
+				}
+			}
+
+			grid[ly][lx] = stack
+		}
+	}
+
+	return &OTBMMultiFloor{
+		OriginX:  originX,
+		OriginY:  originY,
+		DefaultZ: defaultZ,
+		Width:    width,
+		Height:   height,
+		Towns:    towns,
+		Floors:   floors,
+	}, nil
+}
+
 // LoadOTBMRegion parses an OTBM file and extracts a (width x height) floor region.
 // If originX == 0 && originY == 0, it automatically centers on the first town's temple.
 func LoadOTBMRegion(path string, z, originX, originY, width, height int) (*OTBMRegion, error) {

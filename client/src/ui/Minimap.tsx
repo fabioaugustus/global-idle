@@ -10,6 +10,9 @@ export const Minimap: React.FC<Props> = ({ state, mapFile }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [zoom, setZoom] = useState<number>(3);
 
+  const me = (state.entities ?? []).find((e) => e.id === `p-${state.character.id}`);
+  const curZ = me?.z ?? mapFile?.defaultZ ?? 7;
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !mapFile) return;
@@ -22,11 +25,11 @@ export const Minimap: React.FC<Props> = ({ state, mapFile }) => {
     ctx.fillRect(0, 0, w, h);
 
     const scale = zoom;
-    const me = (state.entities ?? []).find((e) => e.id === `p-${state.character.id}`);
     const cx = me ? me.x : Math.floor(mapFile.width / 2);
     const cy = me ? me.y : Math.floor(mapFile.height / 2);
     const halfW = Math.floor(w / (2 * scale));
     const halfH = Math.floor(h / (2 * scale));
+    const activeGrid = mapFile.floors ? mapFile.floors[String(curZ)] : mapFile.layers;
 
     for (let dy = -halfH; dy <= halfH; dy++) {
       for (let dx = -halfW; dx <= halfW; dx++) {
@@ -35,8 +38,8 @@ export const Minimap: React.FC<Props> = ({ state, mapFile }) => {
         if (wx < 0 || wy < 0 || wx >= mapFile.width || wy >= mapFile.height) continue;
 
         let col = "#2f7d32";
-        if (mapFile.layers) {
-          const stack = mapFile.layers[wy]?.[wx];
+        if (activeGrid) {
+          const stack = activeGrid[wy]?.[wx];
           if (!stack || stack.length === 0) {
             col = "#080808";
           } else if (stack.length >= 2) {
@@ -67,10 +70,9 @@ export const Minimap: React.FC<Props> = ({ state, mapFile }) => {
       ctx.fillRect((ent.x - cx + halfW) * scale, (ent.y - cy + halfH) * scale, scale, scale);
     }
 
-    // Center crosshair
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(halfW * scale, halfH * scale, scale, scale);
-  }, [state, mapFile, zoom]);
+  }, [state, mapFile, zoom, curZ]);
 
   return (
     <div className="minimap-row">
@@ -107,7 +109,7 @@ export const Minimap: React.FC<Props> = ({ state, mapFile }) => {
           </button>
         </div>
         <div className="tibia-inset" style={{ fontSize: 8, textAlign: "center", padding: "2px 0", width: "100%", color: "#ccc" }}>
-          z: 7
+          z: {curZ}
         </div>
       </div>
     </div>

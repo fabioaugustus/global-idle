@@ -31,7 +31,7 @@ func (h *nodeHeap) Pop() any {
 	return item
 }
 
-var dirs = [4]Pos{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
+var dirs = [4]Pos{{X: 0, Y: -1}, {X: 1, Y: 0}, {X: 0, Y: 1}, {X: -1, Y: 0}}
 
 // FindNextStep returns the next tile along the shortest path from start toward goal (or start if blocked/reached).
 func FindNextStep(m *MapTemplate, start, goal Pos, occupied map[Pos]bool, adjacentOnly bool) Pos {
@@ -79,7 +79,7 @@ func FindNextStep(m *MapTemplate, start, goal Pos, occupied map[Pos]bool, adjace
 		}
 
 		for _, dir := range dirs {
-			next := Pos{curr.pos.X + dir.X, curr.pos.Y + dir.Y}
+			next := Pos{X: curr.pos.X + dir.X, Y: curr.pos.Y + dir.Y, Z: start.Z}
 			if closed[next] || !m.IsWalkable(next) {
 				continue
 			}

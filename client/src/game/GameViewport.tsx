@@ -4,17 +4,17 @@ import { ItemDef, MapFile, StatePacket } from "../types";
 import { tibia14Assets } from "./Tibia14Assets";
 
 const TILE_SIZE = 32;
-const ZOOM = 1.5;
+const ZOOM = 2;
 const STEP_MS = 220;
 
 const TILE_CLIENT_IDS: Record<string, number> = {
-  ".": 106,  // Grass
-  ",": 431,  // Gray stone floor
-  "#": 1030, // Stone wall
-  "~": 4609, // Animated water
-  "P": 1949, // Animated magic portal
-  "S": 431,  // Shop floor
-  "T": 431,  // Temple floor
+  ".": 106,
+  ",": 431,
+  "#": 1030,
+  "~": 4609,
+  "P": 1949,
+  "S": 431,
+  "T": 431,
 };
 
 interface Props {
@@ -31,6 +31,7 @@ interface VisualMotion {
   fromY: number;
   toX: number;
   toY: number;
+  z: number;
   startMs: number;
   durationMs: number;
   renderX: number;
@@ -61,16 +62,12 @@ interface TileHighlight {
   born: number;
 }
 
-const SPRITE_COLORS: Record<string, number> = {
-  player: 0x3b82f6,
-  rat: 0x8d6e63,
-  cave_rat: 0x5d4037,
-  rotworm: 0xa16207,
-  carrion_worm: 0x713f12,
-  dragon_hatchling: 0x22c55e,
-  dragon: 0x15803d,
-  gold: 0xfacc15,
-};
+interface AnimatedTileRef {
+  sprite: Sprite;
+  cid: number;
+  wx: number;
+  wy: number;
+}
 
 export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, onMoveTo, onUseTile }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +82,9 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
   const effectsRef = useRef<ActiveEffect[]>([]);
   const floatLayerRef = useRef<Container | null>(null);
   const lastMoveSentRef = useRef<number>(0);
+  const heldKeysRef = useRef<string[]>([]);
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
 
   stateRef.current = state;
   mapRef.current = mapFile;
@@ -100,9 +100,11 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
       highlightRef.current = null;
     }
 
+    const defaultZ = mapRef.current?.defaultZ ?? 7;
     const activeIds = new Set<string>();
     for (const ent of state.entities ?? []) {
       activeIds.add(ent.id);
+      const entZ = ent.z ?? defaultZ;
       const prev = motionsRef.current.get(ent.id);
       if (!prev) {
         motionsRef.current.set(ent.id, {
@@ -110,12 +112,19 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           fromY: ent.y,
           toX: ent.x,
           toY: ent.y,
+          z: entZ,
           startMs: now,
           durationMs: STEP_MS,
           renderX: ent.x,
           renderY: ent.y,
           moving: false,
         });
+      } else if (prev.z !== entZ) {
+        // Instant snap on floor change (stairs/ladders/holes)
+        prev.fromX = prev.toX = prev.renderX = ent.x;
+        prev.fromY = prev.toY = prev.renderY = ent.y;
+        prev.z = entZ;
+        prev.moving = false;
       } else if (prev.toX !== ent.x || prev.toY !== ent.y) {
         const dist = Math.hypot(ent.x - prev.renderX, ent.y - prev.renderY);
         if (dist > 3) {
@@ -128,7 +137,8 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           prev.toX = ent.x;
           prev.toY = ent.y;
           prev.startMs = now;
-          prev.durationMs = STEP_MS;
+          // Constant pixel velocity (no lurching or braking between consecutive steps)
+          prev.durationMs = Math.max(80, Math.round(STEP_MS * Math.max(0.35, dist)));
           prev.moving = true;
         }
       }
@@ -162,44 +172,58 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
   }, [state]);
 
   useEffect(() => {
-    const held = new Set<string>();
+    const DIR_KEYS = new Set(["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
+    const deltaForKey = (k: string): [number, number] => {
+      if (k === "w" || k === "arrowup") return [0, -1];
+      if (k === "s" || k === "arrowdown") return [0, 1];
+      if (k === "a" || k === "arrowleft") return [-1, 0];
+      if (k === "d" || k === "arrowright") return [1, 0];
+      return [0, 0];
+    };
+
     const onDown = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "SELECT") return;
       const k = e.key.toLowerCase();
-      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
-        held.add(k);
-        const now = performance.now();
-        if (now - lastMoveSentRef.current >= STEP_MS - 30) {
-          triggerDir();
+      if (!DIR_KEYS.has(k)) return;
+      e.preventDefault();
+      if (e.repeat) return;
+
+      // Most recently pressed key always takes priority (instant corner turning along walls)
+      const list = heldKeysRef.current.filter((x) => x !== k);
+      list.push(k);
+      heldKeysRef.current = list;
+
+      const st = stateRef.current;
+      const myMot = st ? motionsRef.current.get(`p-${st.character.id}`) : undefined;
+      const now = performance.now();
+      // If standing still (e.g. just bumped a wall), respond with 0ms delay!
+      if (!myMot?.moving || now - lastMoveSentRef.current >= STEP_MS - 30) {
+        const [dx, dy] = deltaForKey(k);
+        if (dx !== 0 || dy !== 0) {
+          lastMoveSentRef.current = now;
+          onMoveRef.current(dx, dy);
         }
       }
     };
-    const onUp = (e: KeyboardEvent) => held.delete(e.key.toLowerCase());
-    const triggerDir = () => {
-      let dx = 0, dy = 0;
-      if (held.has("w") || held.has("arrowup")) dy = -1;
-      else if (held.has("s") || held.has("arrowdown")) dy = 1;
-      else if (held.has("a") || held.has("arrowleft")) dx = -1;
-      else if (held.has("d") || held.has("arrowright")) dx = 1;
-      if (dx !== 0 || dy !== 0) {
-        lastMoveSentRef.current = performance.now();
-        onMove(dx, dy);
-      }
+
+    const onUp = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      heldKeysRef.current = heldKeysRef.current.filter((x) => x !== k);
     };
-    const interval = window.setInterval(() => {
-      if (held.size > 0 && performance.now() - lastMoveSentRef.current >= STEP_MS - 20) {
-        triggerDir();
-      }
-    }, 50);
+
+    const onBlur = () => {
+      heldKeysRef.current = [];
+    };
 
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
     return () => {
-      window.clearInterval(interval);
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [onMove]);
+  }, []);
 
   useEffect(() => {
     let destroyed = false;
@@ -209,13 +233,13 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
 
     const app = new Application();
     const assetMgr = tibia14Assets;
-    assetMgr.init().catch(() => {});
 
     const init = async () => {
       await app.init({
         resizeTo: host,
         backgroundColor: 0x0b0b0b,
         antialias: false,
+        roundPixels: true,
         resolution: 1,
       });
       initialized = true;
@@ -233,30 +257,144 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
       worldRoot.scale.set(ZOOM);
       app.stage.addChild(worldRoot);
 
-      const tileLayer = new Container();
-      const gFallback = new Graphics();
-      const spriteLayer = new Container();
+      // Camera container moved smoothly each frame — static tiles are NEVER recreated!
+      const cameraContainer = new Container();
+      worldRoot.addChild(cameraContainer);
+
+      const groundLayer = new Container();
+      const depthLayer = new Container();
+      depthLayer.sortableChildren = true;
       const gBars = new Graphics();
       const gEffects = new Graphics();
       const labelLayer = new Container();
       const floatLayer = new Container();
       floatLayerRef.current = floatLayer;
-      worldRoot.addChild(tileLayer, gFallback, spriteLayer, gBars, gEffects, labelLayer, floatLayer);
 
+      cameraContainer.addChild(groundLayer, depthLayer, gBars, gEffects, labelLayer, floatLayer);
+
+      let builtMapRef: MapFile | null = null;
+      let builtZRef = -999;
+      let staticDepthSprites: Sprite[] = [];
+      let animatedTiles: AnimatedTileRef[] = [];
+      const entitySprites = new Map<string, Sprite>();
+      const lootSprites = new Map<string, Sprite>();
       const labelCache = new Map<string, Text>();
+
+      const rebuildStaticMap = (mf: MapFile, z: number) => {
+        groundLayer.removeChildren().forEach((c) => c.destroy());
+        for (const sp of staticDepthSprites) {
+          depthLayer.removeChild(sp);
+          sp.destroy();
+        }
+        staticDepthSprites = [];
+        animatedTiles = [];
+
+        const activeGrid = mf.floors ? mf.floors[String(z)] : mf.layers;
+
+        for (let wy = 0; wy < mf.height; wy++) {
+          for (let wx = 0; wx < mf.width; wx++) {
+            const px = wx * TILE_SIZE;
+            const py = wy * TILE_SIZE;
+            const baseZ = (wy * 1000 + wx) * 20;
+
+            if (activeGrid) {
+              const stack = activeGrid[wy]?.[wx];
+              if (!stack || stack.length === 0) continue;
+              let elev = 0;
+              for (let li = 0; li < stack.length; li++) {
+                const cid = stack[li];
+                const tex = assetMgr.getObjectTexture(cid, wx, wy, 0);
+                if (!tex) continue;
+                const meta = assetMgr.getObjectMeta(cid);
+                const shiftX = meta?.shiftX ?? 0;
+                const shiftY = meta?.shiftY ?? 0;
+
+                const sp = new Sprite(tex);
+                sp.x = px + TILE_SIZE - tex.width - shiftX - elev;
+                sp.y = py + TILE_SIZE - tex.height - shiftY - elev;
+
+                if (meta?.ground || meta?.clip) {
+                  groundLayer.addChild(sp);
+                } else {
+                  if (meta?.top) {
+                    sp.zIndex = baseZ + 16 + Math.min(li, 3);
+                  } else if (meta?.bottom) {
+                    sp.zIndex = baseZ + 1 + Math.min(li, 4);
+                  } else {
+                    sp.zIndex = baseZ + 6 + Math.min(li, 4);
+                  }
+                  depthLayer.addChild(sp);
+                  staticDepthSprites.push(sp);
+                }
+
+                if (meta?.elevation) {
+                  elev = Math.min(24, elev + meta.elevation);
+                }
+
+                // Track only genuinely animated objects (water, portals, fire)
+                const tex1 = assetMgr.getObjectTexture(cid, wx, wy, 1);
+                if (tex1 && tex1 !== tex) {
+                  animatedTiles.push({ sprite: sp, cid, wx, wy });
+                }
+              }
+            } else if (mf.tiles) {
+              const ch = mf.tiles[wy]?.[wx] ?? "#";
+              const cid = TILE_CLIENT_IDS[ch];
+              if (!cid) continue;
+              if (ch === "#" || ch === "P") {
+                const underTex = assetMgr.getObjectTexture(431, wx, wy, 0);
+                if (underTex) {
+                  const bg = new Sprite(underTex);
+                  bg.x = px;
+                  bg.y = py;
+                  groundLayer.addChild(bg);
+                }
+              }
+              const tex = assetMgr.getObjectTexture(cid, wx, wy, 0);
+              if (!tex) continue;
+              const sp = new Sprite(tex);
+              sp.x = px + TILE_SIZE - tex.width;
+              sp.y = py + TILE_SIZE - tex.height;
+              if (ch === "#") {
+                sp.zIndex = baseZ + 2;
+                depthLayer.addChild(sp);
+                staticDepthSprites.push(sp);
+              } else {
+                groundLayer.addChild(sp);
+              }
+              if (ch === "~" || ch === "P") {
+                animatedTiles.push({ sprite: sp, cid, wx, wy });
+              }
+            }
+          }
+        }
+        builtMapRef = mf;
+        builtZRef = z;
+      };
+
+      let lastWaterTick = -1;
 
       app.ticker.add(() => {
         const st = stateRef.current;
         const mf = mapRef.current;
         if (!st || !mf) return;
 
+        const myId = `p-${st.character.id}`;
+        const me = (st.entities ?? []).find((e) => e.id === myId);
+        const curZ = me?.z ?? mf.defaultZ ?? 7;
+
+        // Rebuild static map ONLY when map, floor Z, or door state changes
+        if ((builtMapRef !== mf || builtZRef !== curZ) && assetMgr.ready) {
+          rebuildStaticMap(mf, curZ);
+        }
+
         const now = performance.now();
         const logicalW = app.screen.width / ZOOM;
         const logicalH = app.screen.height / ZOOM;
-        // Offset camera slightly left to account for floating right sidebar
         const viewTilesX = logicalW / TILE_SIZE;
         const viewTilesY = logicalH / TILE_SIZE;
 
+        // Smoothly interpolate all entities at 60 FPS
         for (const m of motionsRef.current.values()) {
           if (m.moving) {
             const t = Math.min(1, (now - m.startMs) / m.durationMs);
@@ -270,8 +408,27 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           }
         }
 
-        const myId = `p-${st.character.id}`;
         const myMotion = motionsRef.current.get(myId);
+
+        // 60fps-synchronized continuous stepping (zero 50ms interval jitter / rubber-banding)
+        if (heldKeysRef.current.length > 0) {
+          const remainingMs = myMotion?.moving
+            ? myMotion.durationMs - (now - myMotion.startMs)
+            : 0;
+          if (remainingMs <= 20 && now - lastMoveSentRef.current >= STEP_MS - 20) {
+            const topKey = heldKeysRef.current[heldKeysRef.current.length - 1];
+            let dx = 0, dy = 0;
+            if (topKey === "w" || topKey === "arrowup") dy = -1;
+            else if (topKey === "s" || topKey === "arrowdown") dy = 1;
+            else if (topKey === "a" || topKey === "arrowleft") dx = -1;
+            else if (topKey === "d" || topKey === "arrowright") dx = 1;
+            if (dx !== 0 || dy !== 0) {
+              lastMoveSentRef.current = now;
+              onMoveRef.current(dx, dy);
+            }
+          }
+        }
+
         const camWorldX = myMotion ? myMotion.renderX : Math.floor(mf.width / 2);
         const camWorldY = myMotion ? myMotion.renderY : Math.floor(mf.height / 2);
 
@@ -280,116 +437,61 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
         const camOriginY = camWorldY - viewTilesY / 2 + 1.0;
         camOriginRef.current = { x: camOriginX, y: camOriginY };
 
-        const startTileX = Math.floor(camOriginX) - 1;
-        const startTileY = Math.floor(camOriginY) - 1;
-        const endTileX = Math.ceil(camOriginX + viewTilesX) + 1;
-        const endTileY = Math.ceil(camOriginY + viewTilesY) + 1;
+        // Pan the entire static map in 1 GPU transform — ZERO flickering!
+        cameraContainer.x = -Math.round(camOriginX * TILE_SIZE);
+        cameraContainer.y = -Math.round(camOriginY * TILE_SIZE);
 
-        tileLayer.removeChildren();
-        spriteLayer.removeChildren();
-        gFallback.clear();
-        gBars.clear();
-
-        const waterAnimTick = Math.floor(now / 220);
-        const walkAnimTick = Math.floor(now / 110);
-
-        // 1. Tiles (multi-layer OTBM Client IDs OR ASCII maps)
-        for (let wy = startTileY; wy <= endTileY; wy++) {
-          for (let wx = startTileX; wx <= endTileX; wx++) {
-            const px = Math.round((wx - camOriginX) * TILE_SIZE);
-            const py = Math.round((wy - camOriginY) * TILE_SIZE);
-
-            if (mf.layers && wy >= 0 && wy < mf.height && wx >= 0 && wx < mf.width) {
-              const stack = mf.layers[wy]?.[wx];
-              if (stack && stack.length > 0) {
-                for (let li = 0; li < stack.length; li++) {
-                  const cid = stack[li];
-                  const tex = assetMgr.getObjectTexture(cid, wx, wy, waterAnimTick);
-                  if (tex) {
-                    const sp = new Sprite(tex);
-                    sp.x = px + TILE_SIZE - tex.width;
-                    sp.y = py + TILE_SIZE - tex.height;
-                    tileLayer.addChild(sp);
-                  }
-                }
-              } else {
-                gFallback.rect(px, py, TILE_SIZE, TILE_SIZE).fill(0x0b0b0b);
-              }
-              continue;
-            }
-
-            if (wy < 0 || wy >= mf.height || wx < 0 || wx >= mf.width) {
-              continue;
-            }
-
-            const ch = mf.tiles?.[wy]?.[wx] ?? "#";
-            const clientId = TILE_CLIENT_IDS[ch];
-            const tex = clientId ? assetMgr.getObjectTexture(clientId, wx, wy, waterAnimTick) : null;
-
-            if (tex) {
-              if (ch === "#" || ch === "P") {
-                const underTex = assetMgr.getObjectTexture(431, wx, wy, waterAnimTick);
-                if (underTex) {
-                  const bg = new Sprite(underTex);
-                  bg.x = px;
-                  bg.y = py;
-                  tileLayer.addChild(bg);
-                }
-              }
-              const sp = new Sprite(tex);
-              sp.x = px + TILE_SIZE - tex.width;
-              sp.y = py + TILE_SIZE - tex.height;
-              tileLayer.addChild(sp);
-            } else {
-              let color = 0x2b4d2b;
-              if (ch === ",") color = 0x4b4b4b;
-              else if (ch === "#") color = 0x262626;
-              else if (ch === "~") color = 0x1e40af;
-              else if (ch === "P") color = 0x7e22ce;
-              gFallback.rect(px, py, TILE_SIZE, TILE_SIZE).fill(color);
-            }
+        // Update only animated tiles (water/portals) every 450ms
+        const waterAnimTick = Math.floor(now / 450);
+        if (waterAnimTick !== lastWaterTick) {
+          lastWaterTick = waterAnimTick;
+          for (const at of animatedTiles) {
+            const nextTex = assetMgr.getObjectTexture(at.cid, at.wx, at.wy, waterAnimTick);
+            if (nextTex) at.sprite.texture = nextTex;
           }
         }
 
-        // 2. Ground loot
-        if (st.loot) {
-          for (const drop of st.loot) {
-            const px = Math.round((drop.x - camOriginX) * TILE_SIZE);
-            const py = Math.round((drop.y - camOriginY) * TILE_SIZE);
-            if (px < -64 || py < -64 || px > logicalW + 64 || py > logicalH + 64) continue;
+        // Update persistent ground loot sprites inside shared depthLayer
+        const activeLoot = new Set<string>();
+        for (const drop of st.loot ?? []) {
+          activeLoot.add(drop.id);
+          let sp = lootSprites.get(drop.id);
+          if (!sp) {
             const def = itemsRef.current[String(drop.itemId)];
-            const tex = def?.clientId ? assetMgr.getObjectTexture(def.clientId, drop.x, drop.y) : null;
+            const tex = def?.clientId ? assetMgr.getObjectTexture(def.clientId, drop.x, drop.y, 0) : null;
             if (tex) {
-              const sp = new Sprite(tex);
-              sp.x = px + TILE_SIZE - tex.width;
-              sp.y = py + TILE_SIZE - tex.height;
-              spriteLayer.addChild(sp);
-            } else {
-              gFallback.circle(px + 16, py + 18, 5).fill(SPRITE_COLORS[drop.spriteKey] ?? 0xfacc15);
+              sp = new Sprite(tex);
+              sp.x = drop.x * TILE_SIZE + TILE_SIZE - tex.width;
+              sp.y = drop.y * TILE_SIZE + TILE_SIZE - tex.height;
+              sp.zIndex = (drop.y * 1000 + drop.x) * 20 + 5;
+              depthLayer.addChild(sp);
+              lootSprites.set(drop.id, sp);
             }
           }
         }
+        for (const [id, sp] of lootSprites.entries()) {
+          if (!activeLoot.has(id)) {
+            depthLayer.removeChild(sp);
+            sp.destroy();
+            lootSprites.delete(id);
+          }
+        }
 
-        // 3. Entities
+        // Update persistent entity sprites in shared 45° depthLayer + crisp 8-frame walking animation (~40ms/frame)
+        gBars.clear();
+        const walkAnimTick = Math.floor(now / 40);
         const visibleIds = new Set<string>();
-        const sortedEntities = [...(st.entities ?? [])].sort((a, b) => {
-          const ma = motionsRef.current.get(a.id);
-          const mb = motionsRef.current.get(b.id);
-          const ay = ma ? ma.renderY : a.y;
-          const by = mb ? mb.renderY : b.y;
-          return ay - by || a.x - b.x;
-        });
 
-        for (const ent of sortedEntities) {
+        for (const ent of st.entities ?? []) {
+          if ((ent.z ?? curZ) !== curZ) continue;
           visibleIds.add(ent.id);
           const mot = motionsRef.current.get(ent.id);
           const rx = mot ? mot.renderX : ent.x;
           const ry = mot ? mot.renderY : ent.y;
           const isMoving = mot ? mot.moving : false;
 
-          const px = Math.round((rx - camOriginX) * TILE_SIZE);
-          const py = Math.round((ry - camOriginY) * TILE_SIZE);
-          if (px < -64 || py < -64 || px > logicalW + 64 || py > logicalH + 64) continue;
+          const px = Math.round(rx * TILE_SIZE);
+          const py = Math.round(ry * TILE_SIZE);
 
           if (st.targetId && ent.id === st.targetId) {
             gBars.rect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2).stroke({ color: 0xef4444, width: 2 });
@@ -400,19 +502,25 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
             : null;
 
           if (outfitTex) {
-            const sp = new Sprite(outfitTex);
-            sp.x = px + TILE_SIZE - outfitTex.width;
-            sp.y = py + TILE_SIZE - outfitTex.height;
-            spriteLayer.addChild(sp);
-          } else {
-            const bodyColor = SPRITE_COLORS[ent.spriteKey] ?? 0x94a3b8;
-            gFallback.roundRect(px + 6, py + 9, 20, 17, 4).fill(bodyColor).stroke({ color: 0x111111, width: 1 });
+            let sp = entitySprites.get(ent.id);
+            if (!sp) {
+              sp = new Sprite(outfitTex);
+              depthLayer.addChild(sp);
+              entitySprites.set(ent.id, sp);
+            } else if (sp.texture !== outfitTex) {
+              sp.texture = outfitTex;
+            }
+            // Tibia 45° oblique creature displacement (-8px, -8px)
+            sp.x = px + TILE_SIZE - outfitTex.width - 8;
+            sp.y = py + TILE_SIZE - outfitTex.height - 8;
+            sp.zIndex = (Math.round(ry) * 1000 + Math.round(rx)) * 20 + 12;
           }
 
+          // HP bar above creature (shifted -8, -8 to match creature displacement)
           const pct = Math.max(0, Math.min(1, ent.hp / Math.max(1, ent.maxHp)));
           const barCol = pct > 0.6 ? 0x22c55e : pct > 0.3 ? 0xeab308 : 0xef4444;
-          gBars.rect(px + 3, py - 5, 26, 4).fill(0x000000);
-          gBars.rect(px + 4, py - 4, Math.round(24 * pct), 2).fill(barCol);
+          gBars.rect(px - 5, py - 13, 26, 4).fill(0x000000);
+          gBars.rect(px - 4, py - 12, Math.round(24 * pct), 2).fill(barCol);
 
           let label = labelCache.get(ent.id);
           if (!label) {
@@ -430,10 +538,17 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
             labelLayer.addChild(label);
             labelCache.set(ent.id, label);
           }
-          label.x = px + 16;
-          label.y = py - 6;
+          label.x = px + 8;
+          label.y = py - 14;
         }
 
+        for (const [id, sp] of entitySprites.entries()) {
+          if (!visibleIds.has(id)) {
+            depthLayer.removeChild(sp);
+            sp.destroy();
+            entitySprites.delete(id);
+          }
+        }
         for (const [id, lbl] of labelCache.entries()) {
           if (!visibleIds.has(id)) {
             labelLayer.removeChild(lbl);
@@ -442,7 +557,7 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           }
         }
 
-        // 4. Tile Highlight (glowing cyan/gold square on clicked SQM)
+        // Tile Highlight + Magic Effects (in world coords inside cameraContainer)
         gEffects.clear();
         const hl = highlightRef.current;
         if (hl) {
@@ -452,8 +567,8 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           } else {
             const alpha = Math.max(0, 1 - age / 1100);
             const pulse = 0.65 + 0.35 * Math.sin(now / 80);
-            const hx = Math.round((hl.x - camOriginX) * TILE_SIZE);
-            const hy = Math.round((hl.y - camOriginY) * TILE_SIZE);
+            const hx = hl.x * TILE_SIZE;
+            const hy = hl.y * TILE_SIZE;
             gEffects
               .rect(hx + 1, hy + 1, TILE_SIZE - 2, TILE_SIZE - 2)
               .stroke({ color: hl.color, width: 2, alpha: alpha * pulse });
@@ -463,12 +578,11 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           }
         }
 
-        // 5. Visual magic effects
         effectsRef.current = effectsRef.current.filter((ef) => now - ef.born < 450);
         for (const ef of effectsRef.current) {
           const progress = (now - ef.born) / 450;
-          const px = Math.round((ef.x - camOriginX) * TILE_SIZE) + 16;
-          const py = Math.round((ef.y - camOriginY) * TILE_SIZE) + 16;
+          const px = ef.x * TILE_SIZE + 16;
+          const py = ef.y * TILE_SIZE + 16;
           const col =
             ef.key === "heal" ? 0x38bdf8 :
             ef.key === "fire" ? 0xf97316 :
@@ -477,7 +591,7 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           gEffects.circle(px, py, 6 + progress * 10).stroke({ color: col, width: 2, alpha: 1 - progress });
         }
 
-        // 6. Floating text
+        // Floating text (in world coords)
         const nextFloats: ActiveFloat[] = [];
         for (const ft of floatsRef.current) {
           const age = now - ft.born;
@@ -487,8 +601,8 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
             continue;
           }
           const progress = age / 950;
-          ft.node.x = Math.round((ft.x - camOriginX) * TILE_SIZE) + 16;
-          ft.node.y = Math.round((ft.y - camOriginY) * TILE_SIZE) + 4 - progress * 22;
+          ft.node.x = ft.x * TILE_SIZE + 16;
+          ft.node.y = ft.y * TILE_SIZE + 4 - progress * 22;
           ft.node.alpha = 1 - progress * 0.8;
           nextFloats.push(ft);
         }

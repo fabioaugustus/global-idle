@@ -44,8 +44,10 @@ export interface MapFile {
   name: string;
   width: number;
   height: number;
+  defaultZ?: number;
   tiles?: string[];
   layers?: (number[] | null)[][];
+  floors?: Record<string, (number[] | null)[][]>;
 }
 
 export interface Datapack {
@@ -125,6 +127,7 @@ export interface EntityState {
   outfitId?: number;
   x: number;
   y: number;
+  z?: number;
   dir: string;
   hp: number;
   maxHp: number;

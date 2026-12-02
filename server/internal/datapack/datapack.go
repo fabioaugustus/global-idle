@@ -79,33 +79,39 @@ type HuntDef struct {
 }
 
 type MapFile struct {
-	ID     string       `json:"id"`
-	Name   string       `json:"name"`
-	Width  int          `json:"width"`
-	Height int          `json:"height"`
-	Tiles  []string     `json:"tiles,omitempty"`
-	Layers [][][]uint32 `json:"layers,omitempty"` // Real OTBM multi-layer Client IDs per tile
+	ID       string                  `json:"id"`
+	Name     string                  `json:"name"`
+	Width    int                     `json:"width"`
+	Height   int                     `json:"height"`
+	DefaultZ int                     `json:"defaultZ,omitempty"`
+	Tiles    []string                `json:"tiles,omitempty"`
+	Layers   [][][]uint32            `json:"layers,omitempty"` // Single-floor fallback
+	Floors   map[string][][][]uint32 `json:"floors,omitempty"` // Multi-floor OTBM Client IDs keyed by z ("4".."10")
 }
 
 type Datapack struct {
-	Items       map[int]ItemDef
-	Monsters    map[string]MonsterDef
-	Spells      map[string]SpellDef
-	Hunts       map[string]HuntDef
-	HuntList    []HuntDef
-	Maps        map[string]*MapFile
-	BlockingIDs map[uint32]bool
-	OTBMPath    string
+	Items        map[int]ItemDef
+	Monsters     map[string]MonsterDef
+	Spells       map[string]SpellDef
+	Hunts        map[string]HuntDef
+	HuntList     []HuntDef
+	Maps         map[string]*MapFile
+	BlockingIDs  map[uint32]bool
+	GroundIDs    map[uint32]bool
+	FloorChanges map[uint32]string
+	OTBMPath     string
 }
 
 func Load(dir string) (*Datapack, error) {
 	dp := &Datapack{
-		Items:       make(map[int]ItemDef),
-		Monsters:    make(map[string]MonsterDef),
-		Spells:      make(map[string]SpellDef),
-		Hunts:       make(map[string]HuntDef),
-		Maps:        make(map[string]*MapFile),
-		BlockingIDs: make(map[uint32]bool),
+		Items:        make(map[int]ItemDef),
+		Monsters:     make(map[string]MonsterDef),
+		Spells:       make(map[string]SpellDef),
+		Hunts:        make(map[string]HuntDef),
+		Maps:         make(map[string]*MapFile),
+		BlockingIDs:  make(map[uint32]bool),
+		GroundIDs:    make(map[uint32]bool),
+		FloorChanges: make(map[uint32]string),
 	}
 
 	var items []ItemDef
@@ -162,18 +168,28 @@ func Load(dir string) (*Datapack, error) {
 		dp.OTBMPath = otbmCandidate
 	}
 
-	// Load blocking flags from Tibia 14 appearances-index.json if available
+	// Load floorchange stairs/ramps/holes map if present
+	var fcRaw map[uint32]string
+	if err := readJSON(filepath.Join(dir, "floorchanges.json"), &fcRaw); err == nil {
+		dp.FloorChanges = fcRaw
+	}
+
+	// Load blocking & ground flags from Tibia 14 appearances-index.json if available
 	appIndexPath := filepath.Clean(filepath.Join(dir, "..", "client", "public", "assets", "tibia14", "appearances-index.json"))
 	if raw, err := os.ReadFile(appIndexPath); err == nil {
 		var appIdx struct {
 			Objects map[uint32]struct {
 				Blocking bool `json:"blocking"`
+				Ground   bool `json:"ground"`
 			} `json:"objects"`
 		}
 		if json.Unmarshal(raw, &appIdx) == nil {
 			for id, obj := range appIdx.Objects {
 				if obj.Blocking {
 					dp.BlockingIDs[id] = true
+				}
+				if obj.Ground {
+					dp.GroundIDs[id] = true
 				}
 			}
 		}
