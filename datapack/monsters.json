@@ -1,0 +1,103 @@
+[
+  {
+    "id": "rat",
+    "name": "Rat",
+    "outfitId": 21,
+    "spriteKey": "rat",
+    "maxHp": 25,
+    "minDamage": 2,
+    "maxDamage": 6,
+    "experience": 15,
+    "speedTicks": 5,
+    "attackTicks": 14,
+    "loot": [
+      { "itemId": 1, "chance": 0.9, "min": 3, "max": 9 },
+      { "itemId": 300, "chance": 0.3, "min": 1, "max": 1 }
+    ]
+  },
+  {
+    "id": "cave_rat",
+    "name": "Cave Rat",
+    "outfitId": 56,
+    "spriteKey": "cave_rat",
+    "maxHp": 40,
+    "minDamage": 4,
+    "maxDamage": 10,
+    "experience": 28,
+    "speedTicks": 5,
+    "attackTicks": 13,
+    "loot": [
+      { "itemId": 1, "chance": 0.95, "min": 5, "max": 14 },
+      { "itemId": 300, "chance": 0.4, "min": 1, "max": 2 }
+    ]
+  },
+  {
+    "id": "rotworm",
+    "name": "Rotworm",
+    "outfitId": 26,
+    "spriteKey": "rotworm",
+    "maxHp": 95,
+    "minDamage": 8,
+    "maxDamage": 20,
+    "experience": 75,
+    "speedTicks": 6,
+    "attackTicks": 12,
+    "loot": [
+      { "itemId": 1, "chance": 0.95, "min": 12, "max": 28 },
+      { "itemId": 301, "chance": 0.35, "min": 1, "max": 1 },
+      { "itemId": 101, "chance": 0.03, "min": 1, "max": 1 }
+    ]
+  },
+  {
+    "id": "carrion_worm",
+    "name": "Carrion Worm",
+    "outfitId": 192,
+    "spriteKey": "carrion_worm",
+    "maxHp": 165,
+    "minDamage": 14,
+    "maxDamage": 32,
+    "experience": 140,
+    "speedTicks": 6,
+    "attackTicks": 12,
+    "loot": [
+      { "itemId": 1, "chance": 1.0, "min": 20, "max": 45 },
+      { "itemId": 301, "chance": 0.5, "min": 1, "max": 2 },
+      { "itemId": 121, "chance": 0.03, "min": 1, "max": 1 }
+    ]
+  },
+  {
+    "id": "dragon_hatchling",
+    "name": "Dragon Hatchling",
+    "outfitId": 271,
+    "spriteKey": "dragon_hatchling",
+    "maxHp": 320,
+    "minDamage": 24,
+    "maxDamage": 55,
+    "experience": 310,
+    "speedTicks": 5,
+    "attackTicks": 11,
+    "loot": [
+      { "itemId": 1, "chance": 1.0, "min": 35, "max": 85 },
+      { "itemId": 200, "chance": 0.15, "min": 1, "max": 1 },
+      { "itemId": 302, "chance": 0.25, "min": 1, "max": 1 }
+    ]
+  },
+  {
+    "id": "dragon",
+    "name": "Dragon",
+    "outfitId": 34,
+    "spriteKey": "dragon",
+    "maxHp": 680,
+    "minDamage": 45,
+    "maxDamage": 95,
+    "experience": 750,
+    "speedTicks": 5,
+    "attackTicks": 11,
+    "loot": [
+      { "itemId": 1, "chance": 1.0, "min": 70, "max": 160 },
+      { "itemId": 302, "chance": 0.45, "min": 1, "max": 2 },
+      { "itemId": 111, "chance": 0.04, "min": 1, "max": 1 },
+      { "itemId": 102, "chance": 0.02, "min": 1, "max": 1 }
+    ]
+  }
+]

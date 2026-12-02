@@ -1,0 +1,25 @@
+[
+  { "id": 1, "clientId": 3031, "name": "Gold Coin", "type": "currency", "stackable": true, "spriteKey": "gold" },
+
+  { "id": 100, "clientId": 3294, "name": "Short Sword", "type": "weapon", "slot": "weapon", "attack": 14, "price": 50, "sellValue": 20, "spriteKey": "sword_1" },
+  { "id": 101, "clientId": 3264, "name": "Spike Sword", "type": "weapon", "slot": "weapon", "attack": 24, "price": 450, "sellValue": 180, "spriteKey": "sword_2" },
+  { "id": 102, "clientId": 3295, "name": "Bright Sword", "type": "weapon", "slot": "weapon", "attack": 36, "price": 2200, "sellValue": 900, "spriteKey": "sword_3" },
+
+  { "id": 110, "clientId": 3412, "name": "Wooden Shield", "type": "shield", "slot": "shield", "defense": 14, "price": 40, "sellValue": 15, "spriteKey": "shield_1" },
+  { "id": 111, "clientId": 3416, "name": "Dragon Shield", "type": "shield", "slot": "shield", "defense": 31, "price": 1800, "sellValue": 750, "spriteKey": "shield_2" },
+
+  { "id": 120, "clientId": 3361, "name": "Leather Armor", "type": "armor", "slot": "armor", "armor": 4, "price": 60, "sellValue": 25, "spriteKey": "armor_1" },
+  { "id": 121, "clientId": 3357, "name": "Plate Armor", "type": "armor", "slot": "armor", "armor": 10, "price": 650, "sellValue": 260, "spriteKey": "armor_2" },
+  { "id": 122, "clientId": 3370, "name": "Knight Armor", "type": "armor", "slot": "armor", "armor": 12, "price": 2500, "sellValue": 1000, "spriteKey": "armor_3" },
+
+  { "id": 130, "clientId": 3355, "name": "Steel Helmet", "type": "helmet", "slot": "helmet", "armor": 6, "price": 320, "sellValue": 130, "spriteKey": "helmet_1" },
+  { "id": 140, "clientId": 3557, "name": "Plate Legs", "type": "legs", "slot": "legs", "armor": 7, "price": 500, "sellValue": 200, "spriteKey": "legs_1" },
+  { "id": 150, "clientId": 3552, "name": "Leather Boots", "type": "boots", "slot": "boots", "armor": 2, "price": 150, "sellValue": 60, "spriteKey": "boots_1" },
+
+  { "id": 200, "clientId": 266, "name": "Health Potion", "type": "potion", "healHp": 120, "price": 45, "sellValue": 15, "stackable": true, "spriteKey": "hp_pot" },
+  { "id": 201, "clientId": 268, "name": "Mana Potion", "type": "potion", "healMp": 80, "price": 50, "sellValue": 15, "stackable": true, "spriteKey": "mp_pot" },
+
+  { "id": 300, "clientId": 3607, "name": "Cheese", "type": "loot", "sellValue": 8, "stackable": true, "spriteKey": "loot_1" },
+  { "id": 301, "clientId": 9692, "name": "Lump of Dirt", "type": "loot", "sellValue": 25, "stackable": true, "spriteKey": "loot_2" },
+  { "id": 302, "clientId": 5877, "name": "Green Dragon Leather", "type": "loot", "sellValue": 140, "stackable": true, "spriteKey": "loot_3" }
+]

@@ -1,0 +1,308 @@
+import { Assets, Rectangle, Texture } from "pixi.js";
+
+interface SheetEntry {
+  file: string;
+  spriteType: number;
+  firstSpriteId: number;
+  lastSpriteId: number;
+  tileWidth: number;
+  tileHeight: number;
+}
+
+interface Manifest {
+  version: string;
+  sheets: SheetEntry[];
+  indexFile: string;
+}
+
+interface AppearanceSummary {
+  id: number;
+  name?: string;
+  spriteIds?: number[];
+  walkSpriteIds?: number[];
+  patternWidth?: number;
+  patternHeight?: number;
+  patternDepth?: number;
+  layers?: number;
+}
+
+interface AppearancesIndex {
+  objects: Record<string, AppearanceSummary>;
+  outfits: Record<string, AppearanceSummary>;
+  effects: Record<string, AppearanceSummary>;
+}
+
+export interface OutfitColors {
+  head: [number, number, number];
+  body: [number, number, number];
+  legs: [number, number, number];
+  feet: [number, number, number];
+}
+
+const DEFAULT_HERO_COLORS: OutfitColors = {
+  head: [215, 175, 120],
+  body: [52, 92, 168],
+  legs: [78, 72, 64],
+  feet: [56, 42, 32],
+};
+
+const DIR_INDEX: Record<string, number> = {
+  north: 0,
+  east: 1,
+  south: 2,
+  west: 3,
+};
+
+export class Tibia14AssetManager {
+  private sheets: SheetEntry[] = [];
+  private index: AppearancesIndex | null = null;
+  private loadedSheets = new Map<string, Texture>();
+  private loadingSheets = new Set<string>();
+  private spriteTextures = new Map<number, Texture>();
+  private coloredOutfits = new Map<string, Texture>();
+  private itemDataURLs = new Map<number, string>();
+  private initPromise: Promise<boolean> | null = null;
+  public ready = false;
+
+  init(): Promise<boolean> {
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      try {
+        const manRes = await fetch("/assets/tibia14/manifest.json");
+        if (!manRes.ok) return false;
+        const manifest: Manifest = await manRes.json();
+        if (!manifest.sheets?.length) return false;
+
+        const idxRes = await fetch(`/assets/tibia14/${manifest.indexFile}`);
+        if (!idxRes.ok) return false;
+
+        this.sheets = manifest.sheets.sort((a, b) => a.firstSpriteId - b.firstSpriteId);
+        this.index = await idxRes.json();
+        this.ready = true;
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    return this.initPromise;
+  }
+
+  private findSheet(spriteId: number): SheetEntry | null {
+    let lo = 0;
+    let hi = this.sheets.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const s = this.sheets[mid];
+      if (spriteId < s.firstSpriteId) hi = mid - 1;
+      else if (spriteId > s.lastSpriteId) lo = mid + 1;
+      else return s;
+    }
+    return null;
+  }
+
+  private getSpriteFrame(spriteId: number): { baseTex: Texture; sheet: SheetEntry; frame: Rectangle } | null {
+    if (!this.ready || spriteId <= 0) return null;
+    const sheet = this.findSheet(spriteId);
+    if (!sheet) return null;
+
+    const baseTex = this.loadedSheets.get(sheet.file);
+    if (!baseTex) {
+      if (!this.loadingSheets.has(sheet.file)) {
+        this.loadingSheets.add(sheet.file);
+        Assets.load<Texture>(`/assets/tibia14/${sheet.file}`)
+          .then((tex) => {
+            tex.source.scaleMode = "nearest";
+            this.loadedSheets.set(sheet.file, tex);
+          })
+          .catch(() => {})
+          .finally(() => this.loadingSheets.delete(sheet.file));
+      }
+      return null;
+    }
+
+    const offset = spriteId - sheet.firstSpriteId;
+    const cols = Math.floor(384 / sheet.tileWidth);
+    const col = offset % cols;
+    const row = Math.floor(offset / cols);
+    const frame = new Rectangle(col * sheet.tileWidth, row * sheet.tileHeight, sheet.tileWidth, sheet.tileHeight);
+    return { baseTex, sheet, frame };
+  }
+
+  public getSpriteTexture(spriteId: number): Texture | null {
+    if (!this.ready || spriteId <= 0) return null;
+    const cached = this.spriteTextures.get(spriteId);
+    if (cached) return cached;
+
+    const info = this.getSpriteFrame(spriteId);
+    if (!info) return null;
+
+    const subTex = new Texture({ source: info.baseTex.source, frame: info.frame });
+    this.spriteTextures.set(spriteId, subTex);
+    return subTex;
+  }
+
+  public getObjectTexture(clientId: number, wx = 0, wy = 0, animTick = 0): Texture | null {
+    if (!this.index) return null;
+    const app = this.index.objects[String(clientId)];
+    if (!app?.spriteIds?.length) return null;
+
+    const pWidth = Math.max(1, app.patternWidth ?? 1);
+    const pHeight = Math.max(1, app.patternHeight ?? 1);
+    const pDepth = Math.max(1, app.patternDepth ?? 1);
+    const layers = Math.max(1, app.layers ?? 1);
+    const spritesPerPhase = pWidth * pHeight * pDepth * layers;
+    const numPhases = Math.max(1, Math.floor(app.spriteIds.length / Math.max(1, spritesPerPhase)));
+
+    const px = ((wx % pWidth) + pWidth) % pWidth;
+    const py = ((wy % pHeight) + pHeight) % pHeight;
+    const phase = numPhases > 1 ? ((animTick % numPhases) + numPhases) % numPhases : 0;
+
+    const idx = phase * spritesPerPhase + (py * pWidth + px) * layers;
+    const sid = app.spriteIds[idx] ?? app.spriteIds[0];
+    return this.getSpriteTexture(sid);
+  }
+
+  public getOutfitTexture(
+    outfitId: number,
+    dir: string,
+    isMoving: boolean,
+    animStep: number,
+    colors: OutfitColors = DEFAULT_HERO_COLORS
+  ): Texture | null {
+    if (!this.index) return null;
+    const app = this.index.outfits[String(outfitId)];
+    if (!app?.spriteIds?.length) return null;
+
+    const list = isMoving && app.walkSpriteIds?.length ? app.walkSpriteIds : app.spriteIds;
+    const layers = Math.max(1, app.layers ?? 1);
+    const pWidth = Math.max(1, app.patternWidth ?? 4);
+    const pHeight = Math.max(1, app.patternHeight ?? 1);
+    const pDepth = Math.max(1, app.patternDepth ?? 1);
+    const spritesPerPhase = pWidth * pHeight * pDepth * layers;
+    const numPhases = Math.max(1, Math.floor(list.length / Math.max(1, spritesPerPhase)));
+    const phase = isMoving ? animStep % numPhases : 0;
+
+    const dirIdx = (DIR_INDEX[dir] ?? 2) % pWidth;
+    const baseIdx = phase * spritesPerPhase + dirIdx * layers;
+    const baseSid = list[baseIdx] ?? list[0];
+
+    if (layers < 2 || baseIdx + 1 >= list.length) {
+      return this.getSpriteTexture(baseSid);
+    }
+
+    const maskSid = list[baseIdx + 1];
+    const cacheKey = `${baseSid}:${maskSid}:${colors.head.join(",")}:${colors.body.join(",")}:${colors.legs.join(",")}:${colors.feet.join(",")}`;
+    const cached = this.coloredOutfits.get(cacheKey);
+    if (cached) return cached;
+
+    const baseInfo = this.getSpriteFrame(baseSid);
+    const maskInfo = this.getSpriteFrame(maskSid);
+    if (!baseInfo || !maskInfo) return null;
+
+    const w = baseInfo.frame.width;
+    const h = baseInfo.frame.height;
+    const baseImg = baseInfo.baseTex.source.resource as CanvasImageSource;
+    const maskImg = maskInfo.baseTex.source.resource as CanvasImageSource;
+    if (!baseImg || !maskImg) return this.getSpriteTexture(baseSid);
+
+    const cBase = document.createElement("canvas");
+    cBase.width = w;
+    cBase.height = h;
+    const ctxBase = cBase.getContext("2d");
+    if (!ctxBase) return this.getSpriteTexture(baseSid);
+    ctxBase.drawImage(baseImg, baseInfo.frame.x, baseInfo.frame.y, w, h, 0, 0, w, h);
+
+    const cMask = document.createElement("canvas");
+    cMask.width = w;
+    cMask.height = h;
+    const ctxMask = cMask.getContext("2d");
+    if (!ctxMask) return this.getSpriteTexture(baseSid);
+    ctxMask.drawImage(maskImg, maskInfo.frame.x, maskInfo.frame.y, w, h, 0, 0, w, h);
+
+    const baseData = ctxBase.getImageData(0, 0, w, h);
+    const maskData = ctxMask.getImageData(0, 0, w, h);
+    const bd = baseData.data;
+    const md = maskData.data;
+
+    for (let i = 0; i < bd.length; i += 4) {
+      if (bd[i + 3] === 0 || md[i + 3] === 0) continue;
+      const mr = md[i];
+      const mg = md[i + 1];
+      const mb = md[i + 2];
+
+      let tint: [number, number, number] | null = null;
+      if (mr > 180 && mg > 180 && mb < 80) tint = colors.head;
+      else if (mr > 180 && mg < 80 && mb < 80) tint = colors.body;
+      else if (mr < 80 && mg > 180 && mb < 80) tint = colors.legs;
+      else if (mr < 80 && mg < 80 && mb > 180) tint = colors.feet;
+
+      if (tint) {
+        bd[i] = Math.round((bd[i] * tint[0]) / 255);
+        bd[i + 1] = Math.round((bd[i + 1] * tint[1]) / 255);
+        bd[i + 2] = Math.round((bd[i + 2] * tint[2]) / 255);
+      }
+    }
+
+    ctxBase.putImageData(baseData, 0, 0);
+    const tex = Texture.from(cBase);
+    tex.source.scaleMode = "nearest";
+    this.coloredOutfits.set(cacheKey, tex);
+    return tex;
+  }
+
+  public async getObjectDataURL(clientId: number): Promise<string | null> {
+    if (clientId <= 0) return null;
+    const cached = this.itemDataURLs.get(clientId);
+    if (cached) return cached;
+
+    const ok = await this.init();
+    if (!ok || !this.index) return null;
+
+    const app = this.index.objects[String(clientId)];
+    if (!app?.spriteIds?.length) return null;
+    const sid = app.spriteIds[0];
+    const sheet = this.findSheet(sid);
+    if (!sheet) return null;
+
+    let baseTex = this.loadedSheets.get(sheet.file);
+    if (!baseTex) {
+      try {
+        baseTex = await Assets.load<Texture>(`/assets/tibia14/${sheet.file}`);
+        baseTex.source.scaleMode = "nearest";
+        this.loadedSheets.set(sheet.file, baseTex);
+      } catch {
+        return null;
+      }
+    }
+
+    const img = baseTex.source.resource as CanvasImageSource;
+    if (!img) return null;
+
+    const offset = sid - sheet.firstSpriteId;
+    const cols = Math.floor(384 / sheet.tileWidth);
+    const col = offset % cols;
+    const row = Math.floor(offset / cols);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = sheet.tileWidth;
+    canvas.height = sheet.tileHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(
+      img,
+      col * sheet.tileWidth,
+      row * sheet.tileHeight,
+      sheet.tileWidth,
+      sheet.tileHeight,
+      0,
+      0,
+      sheet.tileWidth,
+      sheet.tileHeight
+    );
+    const url = canvas.toDataURL();
+    this.itemDataURLs.set(clientId, url);
+    return url;
+  }
+}
+
+export const tibia14Assets = new Tibia14AssetManager();

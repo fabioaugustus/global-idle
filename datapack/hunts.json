@@ -1,0 +1,55 @@
+[
+  {
+    "id": "sewers",
+    "name": "Town Sewers",
+    "description": "Damp underground tunnels overrun with Rats and Cave Rats. Ideal for beginners.",
+    "minLevel": 1,
+    "mapFile": "sewers",
+    "entryX": 2,
+    "entryY": 2,
+    "waypoints": [[5, 3], [14, 3], [14, 11], [5, 11]],
+    "spawns": [
+      { "monsterId": "rat", "x": 6, "y": 3, "respawnTicks": 40 },
+      { "monsterId": "rat", "x": 11, "y": 3, "respawnTicks": 40 },
+      { "monsterId": "rat", "x": 15, "y": 6, "respawnTicks": 45 },
+      { "monsterId": "cave_rat", "x": 14, "y": 11, "respawnTicks": 50 },
+      { "monsterId": "cave_rat", "x": 8, "y": 11, "respawnTicks": 50 },
+      { "monsterId": "rat", "x": 4, "y": 9, "respawnTicks": 45 }
+    ]
+  },
+  {
+    "id": "rotworm_cave",
+    "name": "Rotworm Cave",
+    "description": "Earthy caverns teeming with Rotworms and Carrion Worms. Great gold and XP.",
+    "minLevel": 5,
+    "mapFile": "rotworm_cave",
+    "entryX": 2,
+    "entryY": 7,
+    "waypoints": [[6, 3], [15, 3], [16, 11], [6, 11]],
+    "spawns": [
+      { "monsterId": "rotworm", "x": 7, "y": 3, "respawnTicks": 55 },
+      { "monsterId": "rotworm", "x": 12, "y": 4, "respawnTicks": 55 },
+      { "monsterId": "rotworm", "x": 16, "y": 5, "respawnTicks": 55 },
+      { "monsterId": "carrion_worm", "x": 15, "y": 11, "respawnTicks": 70 },
+      { "monsterId": "carrion_worm", "x": 9, "y": 11, "respawnTicks": 70 },
+      { "monsterId": "rotworm", "x": 5, "y": 10, "respawnTicks": 55 }
+    ]
+  },
+  {
+    "id": "dragon_lair",
+    "name": "Dragon Lair",
+    "description": "Scorched volcanic lair guarded by Dragon Hatchlings and adult Dragons.",
+    "minLevel": 14,
+    "mapFile": "dragon_lair",
+    "entryX": 2,
+    "entryY": 7,
+    "waypoints": [[7, 3], [15, 4], [15, 11], [7, 11]],
+    "spawns": [
+      { "monsterId": "dragon_hatchling", "x": 7, "y": 3, "respawnTicks": 70 },
+      { "monsterId": "dragon_hatchling", "x": 13, "y": 4, "respawnTicks": 70 },
+      { "monsterId": "dragon", "x": 16, "y": 7, "respawnTicks": 95 },
+      { "monsterId": "dragon", "x": 14, "y": 11, "respawnTicks": 95 },
+      { "monsterId": "dragon_hatchling", "x": 7, "y": 11, "respawnTicks": 75 }
+    ]
+  }
+]

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "exura",
+    "name": "Light Healing",
+    "words": "exura",
+    "type": "heal",
+    "manaCost": 20,
+    "minLevel": 1,
+    "cooldownMs": 1200,
+    "minValue": 25,
+    "maxValue": 45,
+    "effectKey": "heal"
+  },
+  {
+    "id": "exura_gran",
+    "name": "Intense Healing",
+    "words": "exura gran",
+    "type": "heal",
+    "manaCost": 50,
+    "minLevel": 8,
+    "cooldownMs": 1500,
+    "minValue": 75,
+    "maxValue": 125,
+    "effectKey": "heal"
+  },
+  {
+    "id": "exori",
+    "name": "Berserk",
+    "words": "exori",
+    "type": "attack_aoe",
+    "manaCost": 45,
+    "minLevel": 4,
+    "cooldownMs": 2500,
+    "minValue": 28,
+    "maxValue": 52,
+    "radius": 1,
+    "effectKey": "exori"
+  },
+  {
+    "id": "gfb",
+    "name": "Great Fireball",
+    "words": "adori mas flam",
+    "type": "attack_aoe",
+    "manaCost": 65,
+    "minLevel": 12,
+    "cooldownMs": 3000,
+    "minValue": 55,
+    "maxValue": 95,
+    "radius": 2,
+    "effectKey": "fire"
+  }
+]
