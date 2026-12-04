@@ -5,6 +5,8 @@ import { outfitSpecToColors, tibia14Assets } from "./Tibia14Assets";
 
 const TILE_SIZE = 32;
 const ZOOM = 2;
+// Text is rasterized at the final on-screen scale so the ZOOM upscale doesn't blow up the glyphs.
+const TEXT_RESOLUTION = ZOOM * Math.max(1, Math.ceil(window.devicePixelRatio || 1));
 const STEP_MS = 220;
 
 const DIR_KEYS = new Set([
@@ -328,6 +330,7 @@ export const GameViewport: React.FC<Props> = ({
     if (state.floatingTexts && floatLayerRef.current) {
       for (const ft of state.floatingTexts) {
         const node = new Text({
+          resolution: TEXT_RESOLUTION,
           text: ft.text,
           style: new TextStyle({
             fontFamily: "Verdana",
@@ -355,6 +358,7 @@ export const GameViewport: React.FC<Props> = ({
     if (state.chatBubbles && floatLayerRef.current) {
       for (const cb of state.chatBubbles) {
         const node = new Text({
+          resolution: TEXT_RESOLUTION,
           text: `${cb.name} says:\n${cb.text}`,
           style: new TextStyle({
             fontFamily: "Verdana",
@@ -916,6 +920,7 @@ export const GameViewport: React.FC<Props> = ({
           let label = labelCache.get(ent.id);
           if (!label) {
             label = new Text({
+              resolution: TEXT_RESOLUTION,
               text: ent.name,
               style: new TextStyle({
                 fontFamily: "Verdana",
