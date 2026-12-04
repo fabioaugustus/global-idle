@@ -19,8 +19,13 @@ interface Props {
   lootLogs: string[];
   chatInput: string;
   setChatInput: (v: string) => void;
-  showDepot: boolean;
+  characterOpen: boolean;
+  depotOpen: boolean;
+  onToggleCharacter: () => void;
+  onCloseCharacter: () => void;
   onCloseDepot: () => void;
+  onToggleBattle: () => void;
+  onToggleSkills: () => void;
   onSendChat: (text: string) => void;
   onUpdateOptions: (next: ClientOptions) => void;
   onUpdateRules: (rules: IdleRules) => void;
@@ -35,7 +40,6 @@ interface Props {
   onEquipItem: (itemId: number) => void;
   onUnequipSlot: (slot: string) => void;
   onUseItem: (itemId: number) => void;
-  onSellItem: (itemId: number) => void;
   onDepotDeposit: (itemId: number, count: number) => void;
   onDepotWithdraw: (itemId: number, count: number) => void;
   onDepotDepositAll: () => void;
@@ -59,8 +63,13 @@ export const BurnbladeHUD: React.FC<Props> = ({
   lootLogs,
   chatInput,
   setChatInput,
-  showDepot,
+  characterOpen,
+  depotOpen,
+  onToggleCharacter,
+  onCloseCharacter,
   onCloseDepot,
+  onToggleBattle,
+  onToggleSkills,
   onSendChat,
   onUpdateOptions,
   onUpdateRules,
@@ -75,12 +84,10 @@ export const BurnbladeHUD: React.FC<Props> = ({
   onEquipItem,
   onUnequipSlot,
   onUseItem,
-  onSellItem,
   onDepotDeposit,
   onDepotWithdraw,
   onDepotDepositAll,
 }) => {
-  const [drawer, setDrawer] = useState<"none" | "character" | "depot">("none");
   const [chatMinimized, setChatMinimized] = useState(false);
   const [zoom, setZoom] = useState(3);
   const [viewZOffset, setViewZOffset] = useState(0);
@@ -105,10 +112,6 @@ export const BurnbladeHUD: React.FC<Props> = ({
   useEffect(() => {
     setViewZOffset(0);
   }, [curZ]);
-
-  useEffect(() => {
-    if (showDepot) setDrawer("depot");
-  }, [showDepot]);
 
   // Draw Round Minimap
   useEffect(() => {
@@ -354,17 +357,16 @@ export const BurnbladeHUD: React.FC<Props> = ({
     );
   };
 
-  const ml = Math.max(1, Math.floor(c.level / 2) + (c.vocation === "Sorcerer" || c.vocation === "Druid" ? 8 : 2));
-  const melee = 10 + c.level * 2;
-  const dist = 10 + Math.floor(c.level * (c.vocation === "Paladin" ? 2.2 : 1));
-  const shield = 10 + Math.floor(c.level * 1.8);
+  const skillLevel = (key: "fist" | "club" | "sword" | "axe" | "distance" | "shielding" | "fishing" | "magic") =>
+    c.skills?.[key]?.level ?? 10;
+  const melee = Math.max(skillLevel("fist"), skillLevel("club"), skillLevel("sword"), skillLevel("axe"));
 
   return (
     <div className="bb-hud">
       {/* 1a. Real Burnblade Unitframe (Top-Left, aligned with Chat: uf_frame.png 362x177 -> 272x133) */}
       <div
         title={`${c.name} — Level ${c.level} ${c.vocation} | Clique para abrir Character`}
-        onClick={() => setDrawer((d) => (d === "character" ? "none" : "character"))}
+        onClick={onToggleCharacter}
         style={{
           position: "fixed",
           top: 10,
@@ -522,11 +524,18 @@ export const BurnbladeHUD: React.FC<Props> = ({
             {rules.autoHunt ? "AUTO ON" : "AUTO OFF"}
           </button>
           <button
-            className={`bb-icon-btn ${drawer === "character" ? "active" : ""}`}
+            className={`bb-icon-btn ${characterOpen ? "active" : ""}`}
             title="Character, Equipamento, Backpack & Skills"
-            onClick={() => setDrawer((d) => (d === "character" ? "none" : "character"))}
+            onClick={onToggleCharacter}
           >
             <img src={`${BB}/Part_1/Top Game Bar/tgb_menu_button_user.png`} alt="Char" />
+          </button>
+          <button
+            className="bb-icon-btn"
+            title="Battle List"
+            onClick={onToggleBattle}
+          >
+            <img src={`${BB}/- Resources/swords.png`} alt="Battle" />
           </button>
           <button
             className="bb-icon-btn"
@@ -585,13 +594,14 @@ export const BurnbladeHUD: React.FC<Props> = ({
 
       {/* 2b. Real Burnblade Target Unitframe (uf3_frame.png + uf3_fill_red.png) */}
       {(() => {
-        const tgt = state.targetId ? monsters.find((m) => m.id === state.targetId) : undefined;
+        const tgt = state.targetId ? (state.entities ?? []).find((m) => m.id === state.targetId) : undefined;
         if (!tgt) return null;
         const tgtPct = Math.max(0, Math.min(100, Math.round((tgt.hp / Math.max(1, tgt.maxHp)) * 100)));
+        const tgtColor = tgt.kind === "npc" ? "#fde047" : tgt.kind === "player" ? "#86efac" : "#fca5a5";
         return (
           <div className="bb-target-frame" title="Alvo travado — clique para destravar" onClick={() => onSelectTarget(tgt.id)} style={{ cursor: "pointer" }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, fontWeight: 700, marginBottom: 2 }}>
-              <span style={{ color: "#fca5a5", textShadow: "0 1px 2px #000" }}>{tgt.name}</span>
+              <span style={{ color: tgtColor, textShadow: "0 1px 2px #000" }}>{tgt.name}</span>
               <span style={{ color: "#f5efe6", textShadow: "0 1px 2px #000" }}>{tgt.hp}/{tgt.maxHp}</span>
             </div>
             <div className="bb-target-bar-clip">
@@ -603,44 +613,15 @@ export const BurnbladeHUD: React.FC<Props> = ({
         );
       })()}
 
-      {/* 3. Compact Battle List (visible when monsters are nearby) */}
-      {monsters.length > 0 && drawer === "none" && (
-        <div className="bb-battle-card">
-          <div className="bb-drawer-header" style={{ padding: "4px 8px", fontSize: 11 }}>
-            <span>Battle ({monsters.length})</span>
-          </div>
-          <div style={{ padding: 5, maxHeight: 130, overflowY: "auto", display: "flex", flexDirection: "column", gap: 3 }}>
-            {monsters.map((m) => (
-              <div
-                key={m.id}
-                onClick={() => onSelectTarget(m.id)}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontSize: 10,
-                  padding: "3px 6px",
-                  borderRadius: 3,
-                  cursor: "pointer",
-                  background: state.targetId === m.id ? "rgba(220, 38, 38, 0.35)" : "rgba(0,0,0,0.35)",
-                  border: state.targetId === m.id ? "1px solid #ef4444" : "1px solid #3f3226",
-                }}
-              >
-                <span>{m.name}</span>
-                <span style={{ color: "#fca5a5" }}>{m.hp}/{m.maxHp}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* 4. Draggable Burnblade Character Window (Classic Tibia 3-Column Staggered Equipment + Backpack + Skills) */}
-      {drawer === "character" && (
+      {characterOpen && (
         <FloatingWindow
+          windowId="character"
           title={`${c.name} — Lvl ${c.level} ${c.vocation}`}
           width={356}
-          initialX={Math.max(20, window.innerWidth - 380)}
+          initialX={Math.max(20, window.innerWidth - 572)}
           initialY={72}
-          onClose={() => setDrawer("none")}
+          onClose={onCloseCharacter}
         >
           {/* Classic Tibia 3-Column Staggered Equipment Layout inside Burnblade cw_character_bg.png */}
           <div
@@ -744,14 +725,14 @@ export const BurnbladeHUD: React.FC<Props> = ({
                   key={`bb-bp-${i}`}
                   className="bb-slot"
                   draggable={!!def}
-                  onMouseEnter={(e) => def && setHoveredItem({ def, count: stack?.count, hint: isPotion ? "Clique p/ usar | Arraste p/ Action Bar" : def.slot ? "Clique ou arraste p/ equipar" : "Clique para vender", x: e.clientX, y: e.clientY })}
+                  onMouseEnter={(e) => def && setHoveredItem({ def, count: stack?.count, hint: isPotion ? "Clique p/ usar | Arraste p/ Action Bar" : def.slot ? "Clique ou arraste p/ equipar" : "Leve ao mercador para vender", x: e.clientX, y: e.clientY })}
                   onMouseMove={(e) => def && setHoveredItem((h) => (h ? { ...h, x: e.clientX, y: e.clientY } : null))}
                   onMouseLeave={() => setHoveredItem(null)}
                   onDragStart={(e) => {
                     setHoveredItem(null);
                     if (def && stack) e.dataTransfer.setData("text/plain", JSON.stringify({ from: "backpack", itemId: def.id, count: stack.count }));
                   }}
-                  onClick={() => def && (isPotion ? onUseItem(def.id) : def.slot ? onEquipItem(def.id) : onSellItem(def.id))}
+                  onClick={() => def && (isPotion ? onUseItem(def.id) : def.slot ? onEquipItem(def.id) : undefined)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     if (!def) return;
@@ -773,28 +754,31 @@ export const BurnbladeHUD: React.FC<Props> = ({
           <div className="bb-sep" />
 
           {/* Compact Skills Summary */}
-          <div style={{ fontSize: 10, color: "#d6c5ad", fontWeight: 700, textTransform: "uppercase" }}>Skills</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 10, color: "#d6c5ad", fontWeight: 700, textTransform: "uppercase" }}>Skills</span>
+            <button className="bb-btn" style={{ padding: "2px 8px", fontSize: 9 }} onClick={onToggleSkills}>
+              Open Skills
+            </button>
+          </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "3px 12px", fontSize: 10, background: "rgba(0,0,0,0.35)", padding: 8, borderRadius: 4, border: "1px solid #3f3226" }}>
-            <div>Magic Level: <b style={{ color: "#60a5fa" }}>{ml}</b></div>
+            <div>Magic Level: <b style={{ color: "#60a5fa" }}>{skillLevel("magic")}</b></div>
             <div>Melee: <b style={{ color: "#f8fafc" }}>{melee}</b></div>
-            <div>Distance: <b style={{ color: "#f8fafc" }}>{dist}</b></div>
-            <div>Shielding: <b style={{ color: "#f8fafc" }}>{shield}</b></div>
+            <div>Distance: <b style={{ color: "#f8fafc" }}>{skillLevel("distance")}</b></div>
+            <div>Shielding: <b style={{ color: "#f8fafc" }}>{skillLevel("shielding")}</b></div>
             <div>Speed: <b style={{ color: "#86efac" }}>{220 + (c.level - 1) * 2}</b></div>
             <div>Stamina: <b style={{ color: "#4ade80" }}>42:00</b></div>
           </div>
         </FloatingWindow>
       )}
 
-      {drawer === "depot" && (
+      {depotOpen && (
         <FloatingWindow
+          windowId="depot"
           title="Depot Chest"
           width={368}
-          initialX={Math.max(20, window.innerWidth - 390)}
+          initialX={Math.max(20, window.innerWidth - 584)}
           initialY={90}
-          onClose={() => {
-            setDrawer("none");
-            onCloseDepot();
-          }}
+          onClose={onCloseDepot}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={{ fontSize: 10, color: "#d6c5ad" }}>Depot ({depot.length} stacks) — Clique para retirar</span>

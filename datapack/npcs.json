@@ -1,0 +1,12 @@
+[
+  {
+    "id": "merchant",
+    "name": "Merchant",
+    "outfitId": 130,
+    "x": 18,
+    "y": 15,
+    "z": 7,
+    "shopId": "hub_supplies",
+    "greeting": "Welcome, adventurer! I buy loot and sell supplies. Say 'trade' to see my offers."
+  }
+]

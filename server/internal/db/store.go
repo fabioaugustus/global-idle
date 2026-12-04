@@ -77,6 +77,105 @@ func DefaultOutfit() OutfitSpec {
 	}
 }
 
+// SkillProgress stores a Tibia-style skill level plus the percentage towards
+// the next level. Percent is always 0..99.
+type SkillProgress struct {
+	Level   int `json:"level"`
+	Percent int `json:"percent"`
+}
+
+type Skills struct {
+	Fist      SkillProgress `json:"fist"`
+	Club      SkillProgress `json:"club"`
+	Sword     SkillProgress `json:"sword"`
+	Axe       SkillProgress `json:"axe"`
+	Distance  SkillProgress `json:"distance"`
+	Shielding SkillProgress `json:"shielding"`
+	Fishing   SkillProgress `json:"fishing"`
+	Magic     SkillProgress `json:"magic"`
+}
+
+// DefaultSkills keeps the values the old client used to invent, so existing
+// characters do not suddenly look weaker after the skill system lands.
+func DefaultSkills(level int, vocation string) Skills {
+	if level < 1 {
+		level = 1
+	}
+	melee := 10 + level*2
+	shield := 10 + (level*18)/10
+	dist := 10 + level
+	if vocation == "Paladin" {
+		dist = 10 + (level*22)/10
+	}
+	magic := level/2 + 2
+	if vocation == "Sorcerer" || vocation == "Druid" {
+		magic = level/2 + 8
+	}
+	capSkill := func(v int) int {
+		if v > 200 {
+			return 200
+		}
+		return v
+	}
+	return Skills{
+		Fist:      SkillProgress{Level: capSkill(melee)},
+		Club:      SkillProgress{Level: capSkill(melee)},
+		Sword:     SkillProgress{Level: capSkill(melee)},
+		Axe:       SkillProgress{Level: capSkill(melee)},
+		Distance:  SkillProgress{Level: capSkill(dist)},
+		Shielding: SkillProgress{Level: capSkill(shield)},
+		Fishing:   SkillProgress{Level: 10},
+		Magic:     SkillProgress{Level: capSkill(magic)},
+	}
+}
+
+func (s *Skills) ByKey(key string) *SkillProgress {
+	switch key {
+	case "fist":
+		return &s.Fist
+	case "club":
+		return &s.Club
+	case "sword":
+		return &s.Sword
+	case "axe":
+		return &s.Axe
+	case "distance":
+		return &s.Distance
+	case "shielding":
+		return &s.Shielding
+	case "fishing":
+		return &s.Fishing
+	case "magic":
+		return &s.Magic
+	default:
+		return nil
+	}
+}
+
+// TrainSkill adds progress to a skill and levels it up when it reaches 100%.
+// The curve is intentionally simple and idle-friendly.
+func TrainSkill(c *Character, key string, amount int) {
+	if c == nil || amount <= 0 {
+		return
+	}
+	sp := c.Skills.ByKey(key)
+	if sp == nil {
+		return
+	}
+	if sp.Level < 10 {
+		sp.Level = 10
+	}
+	sp.Percent += amount
+	for sp.Percent >= 100 {
+		sp.Percent -= 100
+		sp.Level++
+	}
+	if sp.Level > 200 {
+		sp.Level = 200
+		sp.Percent = 0
+	}
+}
+
 type Character struct {
 	ID         int64          `json:"id"`
 	AccountID  int64          `json:"accountId"`
@@ -94,6 +193,7 @@ type Character struct {
 	Backpack   []ItemStack    `json:"backpack"`
 	Depot      []ItemStack    `json:"depot"`
 	Outfit     OutfitSpec     `json:"outfit"`
+	Skills     Skills         `json:"skills"`
 	IdleRules  IdleRules      `json:"idleRules"`
 	LastSeenAt int64          `json:"lastSeenAt"`
 }
@@ -216,6 +316,8 @@ func Open(path string) (*Store, error) {
 		equipment_json TEXT NOT NULL,
 		backpack_json TEXT NOT NULL,
 		depot_json TEXT NOT NULL DEFAULT '[]',
+		outfit_json TEXT NOT NULL DEFAULT '',
+		skills_json TEXT NOT NULL DEFAULT '',
 		idle_rules_json TEXT NOT NULL,
 		last_seen_at INTEGER NOT NULL,
 		FOREIGN KEY(account_id) REFERENCES accounts(id)
@@ -227,6 +329,7 @@ func Open(path string) (*Store, error) {
 	// Backfill depot_json & outfit_json columns for existing databases
 	_, _ = sqlDB.Exec(`ALTER TABLE characters ADD COLUMN depot_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = sqlDB.Exec(`ALTER TABLE characters ADD COLUMN outfit_json TEXT NOT NULL DEFAULT ''`)
+	_, _ = sqlDB.Exec(`ALTER TABLE characters ADD COLUMN skills_json TEXT NOT NULL DEFAULT ''`)
 	return &Store{db: sqlDB}, nil
 }
 
@@ -278,19 +381,21 @@ func (s *Store) Register(username, password, charName, vocation string) (*Charac
 			{ItemID: 201, Count: 5}, // Mana Potions
 		},
 		IdleRules:  DefaultIdleRules(),
+		Skills:     DefaultSkills(1, vocation),
 		LastSeenAt: now,
 	}
 
 	eqBytes, _ := json.Marshal(c.Equipment)
 	bpBytes, _ := json.Marshal(c.Backpack)
 	rulesBytes, _ := json.Marshal(c.IdleRules)
+	skillsBytes, _ := json.Marshal(c.Skills)
 
 	cres, err := tx.Exec(`
 		INSERT INTO characters
-		(account_id, name, vocation, level, experience, hp, max_hp, mp, max_mp, gold, active_hunt, equipment_json, backpack_json, idle_rules_json, last_seen_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(account_id, name, vocation, level, experience, hp, max_hp, mp, max_mp, gold, active_hunt, equipment_json, backpack_json, idle_rules_json, skills_json, last_seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.AccountID, c.Name, c.Vocation, c.Level, c.Experience, c.HP, c.MaxHP, c.MP, c.MaxMP,
-		c.Gold, c.ActiveHunt, string(eqBytes), string(bpBytes), string(rulesBytes), c.LastSeenAt,
+		c.Gold, c.ActiveHunt, string(eqBytes), string(bpBytes), string(rulesBytes), string(skillsBytes), c.LastSeenAt,
 	)
 	if err != nil {
 		return nil, ErrUserExists
@@ -318,13 +423,13 @@ func (s *Store) Authenticate(username, password string) (*Character, error) {
 
 func (s *Store) GetCharacterByAccount(accountID int64) (*Character, error) {
 	var c Character
-	var eqJSON, bpJSON, depotJSON, outfitJSON, rulesJSON string
+	var eqJSON, bpJSON, depotJSON, outfitJSON, skillsJSON, rulesJSON string
 	err := s.db.QueryRow(`
-		SELECT id, account_id, name, vocation, level, experience, hp, max_hp, mp, max_mp, gold, active_hunt, equipment_json, backpack_json, depot_json, outfit_json, idle_rules_json, last_seen_at
+		SELECT id, account_id, name, vocation, level, experience, hp, max_hp, mp, max_mp, gold, active_hunt, equipment_json, backpack_json, depot_json, outfit_json, skills_json, idle_rules_json, last_seen_at
 		FROM characters WHERE account_id = ?`, accountID).Scan(
 		&c.ID, &c.AccountID, &c.Name, &c.Vocation, &c.Level, &c.Experience,
 		&c.HP, &c.MaxHP, &c.MP, &c.MaxMP, &c.Gold, &c.ActiveHunt,
-		&eqJSON, &bpJSON, &depotJSON, &outfitJSON, &rulesJSON, &c.LastSeenAt,
+		&eqJSON, &bpJSON, &depotJSON, &outfitJSON, &skillsJSON, &rulesJSON, &c.LastSeenAt,
 	)
 	if err != nil {
 		return nil, err
@@ -337,6 +442,12 @@ func (s *Store) GetCharacterByAccount(accountID int64) (*Character, error) {
 	}
 	if c.Outfit.ID == 0 {
 		c.Outfit = DefaultOutfit()
+	}
+	if skillsJSON != "" {
+		_ = json.Unmarshal([]byte(skillsJSON), &c.Skills)
+	}
+	if c.Skills.Sword.Level == 0 {
+		c.Skills = DefaultSkills(c.Level, c.Vocation)
 	}
 	_ = json.Unmarshal([]byte(rulesJSON), &c.IdleRules)
 	if c.Equipment == nil {
@@ -361,14 +472,15 @@ func (s *Store) SaveCharacter(c *Character) error {
 	bpBytes, _ := json.Marshal(c.Backpack)
 	depotBytes, _ := json.Marshal(c.Depot)
 	outfitBytes, _ := json.Marshal(c.Outfit)
+	skillsBytes, _ := json.Marshal(c.Skills)
 	rulesBytes, _ := json.Marshal(c.IdleRules)
 	_, err := s.db.Exec(`
 		UPDATE characters
 		SET level = ?, experience = ?, hp = ?, max_hp = ?, mp = ?, max_mp = ?, gold = ?,
-		    active_hunt = ?, equipment_json = ?, backpack_json = ?, depot_json = ?, outfit_json = ?, idle_rules_json = ?, last_seen_at = ?
+		    active_hunt = ?, equipment_json = ?, backpack_json = ?, depot_json = ?, outfit_json = ?, skills_json = ?, idle_rules_json = ?, last_seen_at = ?
 		WHERE id = ?`,
 		c.Level, c.Experience, c.HP, c.MaxHP, c.MP, c.MaxMP, c.Gold,
-		c.ActiveHunt, string(eqBytes), string(bpBytes), string(depotBytes), string(outfitBytes), string(rulesBytes), c.LastSeenAt, c.ID,
+		c.ActiveHunt, string(eqBytes), string(bpBytes), string(depotBytes), string(outfitBytes), string(skillsBytes), string(rulesBytes), c.LastSeenAt, c.ID,
 	)
 	return err
 }

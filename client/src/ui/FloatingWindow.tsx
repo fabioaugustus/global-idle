@@ -1,36 +1,41 @@
-import React, { useRef, useState } from "react";
-
-let topZCounter = 80;
+import React, { useEffect, useRef, useState } from "react";
+import { nextWindowZ, useWindowPosition } from "./windowState";
 
 interface Props {
   title: string;
   width?: number;
   initialX?: number;
   initialY?: number;
+  windowId?: string;
   onClose: () => void;
   children: React.ReactNode;
 }
 
 /**
  * Non-blocking draggable OTClient-style UIWindow.
- * Never darkens or locks the game viewport — you can keep walking and playing while it's open!
+ * Never darkens or locks the game viewport: you can keep walking and playing while it's open.
+ * Position and z-order are remembered per window id.
  */
 export const FloatingWindow: React.FC<Props> = ({
   title,
   width = 380,
   initialX,
   initialY,
+  windowId,
   onClose,
   children,
 }) => {
-  const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
-    x: initialX ?? Math.max(40, Math.round((window.innerWidth - width - 210) / 2)),
-    y: initialY ?? Math.max(54, Math.round(window.innerHeight * 0.14)),
-  }));
-  const [zIndex, setZIndex] = useState<number>(() => ++topZCounter);
+  const safeWidth = Math.max(220, Math.min(width, window.innerWidth - 16));
+  const [pos, setPos] = useWindowPosition(
+    windowId,
+    initialX ?? Math.max(40, Math.round((window.innerWidth - safeWidth - 210) / 2)),
+    initialY ?? Math.max(54, Math.round(window.innerHeight * 0.14))
+  );
+  const [zIndex, setZIndex] = useState<number>(() => nextWindowZ());
   const dragRef = useRef<{ ox: number; oy: number } | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
 
-  const bringToFront = () => setZIndex(++topZCounter);
+  const bringToFront = () => setZIndex(nextWindowZ());
 
   const startDrag = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).tagName === "BUTTON") return;
@@ -40,27 +45,34 @@ export const FloatingWindow: React.FC<Props> = ({
 
     const onMove = (ev: MouseEvent) => {
       if (!dragRef.current) return;
-      const nx = Math.max(4, Math.min(window.innerWidth - 120, ev.clientX - dragRef.current.ox));
-      const ny = Math.max(36, Math.min(window.innerHeight - 60, ev.clientY - dragRef.current.oy));
-      setPos({ x: nx, y: ny });
+      setPos({ x: ev.clientX - dragRef.current.ox, y: ev.clientY - dragRef.current.oy });
     };
     const onUp = () => {
       dragRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      cleanupRef.current = null;
     };
+    cleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
 
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.();
+    };
+  }, []);
+
   return (
     <div
+      data-window-id={windowId}
       onMouseDown={bringToFront}
       style={{
         position: "fixed",
         left: pos.x,
         top: pos.y,
-        width,
+        width: safeWidth,
         zIndex,
         pointerEvents: "auto",
         background: `url("/assets/burnblade-ui/- Window & Containers/c_full_header.png") center top / 100% 100% no-repeat`,

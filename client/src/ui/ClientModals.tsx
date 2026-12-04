@@ -1,6 +1,7 @@
-import React, { useState } from "react";
-import { Character, ClientOptions, OutfitSpec, StatePacket } from "../types";
+import React, { useEffect, useRef, useState } from "react";
+import { ClientOptions, OutfitSpec } from "../types";
 import { FloatingWindow } from "./FloatingWindow";
+import { outfitSpecToColors, tibia14Assets } from "../game/Tibia14Assets";
 
 const OUTFIT_PRESETS: { id: number; name: string }[] = [
   { id: 128, name: "Citizen" },
@@ -31,22 +32,76 @@ export const OutfitModal: React.FC<{
 }> = ({ current, onApply, onClose }) => {
   const [draft, setDraft] = useState<OutfitSpec>({ ...current });
   const [part, setPart] = useState<"head" | "body" | "legs" | "feet">("body");
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const tex = tibia14Assets.getOutfitTexture(draft.id, "south", false, 0, outfitSpecToColors(draft));
+      if (!tex) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      const img = tex.source.resource as CanvasImageSource;
+      const fw = tex.frame.width;
+      const fh = tex.frame.height;
+      const scale = Math.max(1, Math.min(3, Math.floor(canvas.width / fw)));
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        img,
+        tex.frame.x,
+        tex.frame.y,
+        fw,
+        fh,
+        (canvas.width - fw * scale) / 2,
+        (canvas.height - fh * scale) / 2,
+        fw * scale,
+        fh * scale
+      );
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [draft.id, draft.head, draft.body, draft.legs, draft.feet]);
 
   return (
-    <FloatingWindow title="Customize Outfit" width={360} onClose={onClose}>
+    <FloatingWindow windowId="outfit" title="Customize Outfit" width={360} onClose={onClose}>
       <div style={{ padding: 6 }}>
-          <div style={{ fontSize: 10, color: "#ccc", marginBottom: 4 }}>Outfit:</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4, marginBottom: 10, maxHeight: 130, overflowY: "auto" }}>
-            {OUTFIT_PRESETS.map((o) => (
-              <button
-                key={o.id}
-                className={`tibia-btn ${draft.id === o.id ? "active" : ""}`}
-                style={{ fontSize: 10, padding: "4px 6px" }}
-                onClick={() => setDraft((d) => ({ ...d, id: o.id }))}
-              >
-                {o.name}
-              </button>
-            ))}
+          <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 10 }}>
+            <div
+              style={{
+                width: 132,
+                height: 132,
+                borderRadius: 6,
+                background: "radial-gradient(circle at 50% 35%, #3a2f26, #0e0b09 78%)",
+                border: "1px solid #594633",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <canvas ref={canvasRef} width={128} height={128} style={{ imageRendering: "pixelated" }} />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 10, color: "#ccc", marginBottom: 4 }}>Outfit:</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 4, maxHeight: 130, overflowY: "auto" }}>
+                {OUTFIT_PRESETS.map((o) => (
+                  <button
+                    key={o.id}
+                    className={`tibia-btn ${draft.id === o.id ? "active" : ""}`}
+                    style={{ fontSize: 10, padding: "4px 6px" }}
+                    onClick={() => setDraft((d) => ({ ...d, id: o.id }))}
+                  >
+                    {o.name}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div style={{ display: "flex", gap: 4, marginBottom: 6 }}>
@@ -98,66 +153,6 @@ export const OutfitModal: React.FC<{
   );
 };
 
-export const SkillsModal: React.FC<{
-  char: Character;
-  state: StatePacket;
-  sessionStartMs: number;
-  onClose: () => void;
-}> = ({ char, state, sessionStartMs, onClose }) => {
-  const elapsedHours = Math.max(1 / 3600, (Date.now() - sessionStartMs) / 3_600_000);
-  const xpPerHour = Math.round(state.sessionXp / elapsedHours);
-  const goldPerHour = Math.round(state.sessionGold / elapsedHours);
-  const xpPct = Math.min(100, Math.round((char.experience / Math.max(1, state.xpNextLevel)) * 100));
-
-  const ml = Math.max(1, Math.floor(char.level / 2) + (char.vocation === "Sorcerer" || char.vocation === "Druid" ? 8 : 2));
-  const melee = 10 + char.level * 2;
-  const shield = 10 + Math.floor(char.level * 1.8);
-  const dist = 10 + Math.floor(char.level * (char.vocation === "Paladin" ? 2.2 : 1));
-  const speed = 220 + (char.level - 1) * 2;
-
-  const row = (label: string, val: string | number, barPct?: number, barCol = "#22c55e") => (
-    <div style={{ marginBottom: 5 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
-        <span style={{ color: "#cbd5e1" }}>{label}</span>
-        <b style={{ color: "#f8fafc" }}>{val}</b>
-      </div>
-      {barPct !== undefined && (
-        <div className="bar-track" style={{ height: 5, marginTop: 2 }}>
-          <div className="bar-fill" style={{ width: `${barPct}%`, background: barCol }} />
-        </div>
-      )}
-    </div>
-  );
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-box tibia-bevel" style={{ width: 340 }} onClick={(e) => e.stopPropagation()}>
-        <div className="tibia-window-title">
-          <span>Skills & Analyser — {char.name}</span>
-          <button className="tibia-btn" onClick={onClose}>X</button>
-        </div>
-        <div className="tibia-window-body" style={{ padding: 10 }}>
-          {row("Level", `${char.level} (${char.vocation})`, xpPct, "#dc2626")}
-          {row("Experience", `${char.experience.toLocaleString()} / ${state.xpNextLevel.toLocaleString()}`)}
-          {row("Hit Points", `${char.hp} / ${char.maxHp}`)}
-          {row("Mana", `${char.mp} / ${char.maxMp}`)}
-          {row("Speed", speed)}
-          {row("Stamina", "42:00 (150% XP)", 100, "#22c55e")}
-          <hr style={{ borderColor: "#27272a", margin: "6px 0" }} />
-          {row("Magic Level", ml, (char.level * 17) % 100, "#3b82f6")}
-          {row("Melee Fighting", melee, (char.level * 23) % 100)}
-          {row("Distance Fighting", dist, (char.level * 13) % 100)}
-          {row("Shielding", shield, (char.level * 19) % 100)}
-          <hr style={{ borderColor: "#27272a", margin: "6px 0" }} />
-          {row("Session XP/h", `${xpPerHour.toLocaleString()} xp/h`)}
-          {row("Session Gold/h", `${goldPerHour.toLocaleString()} gp/h`)}
-          {row("Session Kills", state.sessionKills)}
-        </div>
-      </div>
-    </div>
-  );
-};
-
 export const OptionsModal: React.FC<{
   options: ClientOptions;
   onChange: (next: ClientOptions) => void;
@@ -190,7 +185,7 @@ export const OptionsModal: React.FC<{
   );
 
   return (
-    <FloatingWindow title="Client Options" width={350} onClose={onClose}>
+    <FloatingWindow windowId="options" title="Client Options" width={350} onClose={onClose}>
       <div style={{ padding: 6 }}>
         {toggle("dynamicLighting", "Dynamic Lighting", "Cavernas escuras (z ≥ 8) com luz de tochas e aura")}
         {toggle("nightMode", "Night Mode (Surface)", "Simula noite na superfície iluminada por postes e tochas")}

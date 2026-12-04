@@ -1,5 +1,5 @@
 import { Assets, Rectangle, Texture } from "pixi.js";
-import { Datapack } from "../types";
+import { Datapack, OutfitSpec } from "../types";
 
 interface SheetEntry {
   file: string;
@@ -58,6 +58,25 @@ const DEFAULT_HERO_COLORS: OutfitColors = {
   legs: [78, 72, 64],
   feet: [56, 42, 32],
 };
+
+export const OUTFIT_PRESET_IDS = [128, 129, 130, 131, 132, 133, 134, 143, 144, 145, 146, 151, 152];
+
+export function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function outfitSpecToColors(o?: OutfitSpec): OutfitColors | undefined {
+  if (!o) return undefined;
+  return {
+    head: hexToRgb(o.head, DEFAULT_HERO_COLORS.head),
+    body: hexToRgb(o.body, DEFAULT_HERO_COLORS.body),
+    legs: hexToRgb(o.legs, DEFAULT_HERO_COLORS.legs),
+    feet: hexToRgb(o.feet, DEFAULT_HERO_COLORS.feet),
+  };
+}
 
 const DIR_INDEX: Record<string, number> = {
   north: 0,
@@ -390,14 +409,17 @@ export class Tibia14AssetManager {
       }
     }
 
-    // 4. Hero outfit + all monster outfits
-    addOutfit(128);
+    // 4. Hero outfit + all catalog outfits + monster outfits + NPC outfits
+    for (const oid of OUTFIT_PRESET_IDS) addOutfit(oid);
     for (const oid of [21, 56, 26, 192, 271, 34]) addOutfit(oid);
     const monsters = (dp as unknown as { monsters?: Record<string, { outfitId?: number }> }).monsters;
     if (monsters) {
       for (const m of Object.values(monsters)) {
         if (m.outfitId) addOutfit(m.outfitId);
       }
+    }
+    for (const npc of dp.npcs ?? []) {
+      if (npc.outfitId) addOutfit(npc.outfitId);
     }
 
     // 5. Official Tibia 14 magic effect sprites (blood, poff, exori, teleport, heal, fire, levelup)

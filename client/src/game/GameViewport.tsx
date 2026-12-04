@@ -1,24 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { Application, Container, Graphics, Sprite, Text, TextStyle } from "pixi.js";
-import { ClientOptions, ItemDef, MapFile, OutfitSpec, StatePacket } from "../types";
-import { OutfitColors, tibia14Assets } from "./Tibia14Assets";
-
-function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return fallback;
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function outfitToColors(o?: OutfitSpec): OutfitColors | undefined {
-  if (!o) return undefined;
-  return {
-    head: hexToRgb(o.head, [215, 175, 120]),
-    body: hexToRgb(o.body, [52, 92, 168]),
-    legs: hexToRgb(o.legs, [78, 72, 64]),
-    feet: hexToRgb(o.feet, [56, 42, 32]),
-  };
-}
+import { ClientOptions, ItemDef, MapFile, StatePacket } from "../types";
+import { outfitSpecToColors, tibia14Assets } from "./Tibia14Assets";
 
 const TILE_SIZE = 32;
 const ZOOM = 2;
@@ -67,11 +50,21 @@ const TILE_CLIENT_IDS: Record<string, number> = {
   "T": 431,
 };
 
+export interface TileUpdate {
+  mapId: string;
+  x: number;
+  y: number;
+  z: number;
+  layers: number[];
+  seq: number;
+}
+
 interface Props {
   state: StatePacket | null;
   mapFile: MapFile | null;
   items: Record<string, ItemDef>;
   options: ClientOptions;
+  tileUpdate?: TileUpdate | null;
   externalWalkTarget?: { x: number; y: number; seq: number } | null;
   onMove: (dx: number, dy: number) => void;
   onTurn: (dx: number, dy: number) => void;
@@ -220,6 +213,7 @@ export const GameViewport: React.FC<Props> = ({
   mapFile,
   items,
   options,
+  tileUpdate,
   externalWalkTarget,
   onMove,
   onTurn,
@@ -234,6 +228,7 @@ export const GameViewport: React.FC<Props> = ({
   const mapRef = useRef<MapFile | null>(mapFile);
   const itemsRef = useRef<Record<string, ItemDef>>(items);
   const optionsRef = useRef<ClientOptions>(options);
+  const tileUpdateRef = useRef<TileUpdate | null>(tileUpdate ?? null);
   const motionsRef = useRef<Map<string, VisualMotion>>(new Map());
   const zoneRef = useRef<string>("");
   const camOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -258,6 +253,7 @@ export const GameViewport: React.FC<Props> = ({
   mapRef.current = mapFile;
   itemsRef.current = items;
   optionsRef.current = options;
+  tileUpdateRef.current = tileUpdate ?? null;
 
   // Trigger A* auto-walk when user clicks on the Minimap
   useEffect(() => {
@@ -496,7 +492,6 @@ export const GameViewport: React.FC<Props> = ({
 
       let builtMapRef: MapFile | null = null;
       let builtZRef = -999;
-      let builtFirstZRef = -999;
       let builtLastZRef = -999;
       let roofFadeTarget = 1;
       let staticDepthSprites: Sprite[] = [];
@@ -534,6 +529,63 @@ export const GameViewport: React.FC<Props> = ({
         }
       };
 
+      const currentTileSprites = new Map<string, Sprite[]>();
+      const tileKey = (z: number, x: number, y: number) => `${z}:${x}:${y}`;
+
+      // Adds one current-floor tile to the ground/depth layers and remembers its
+      // sprites so a door/window tile_update can replace only that tile.
+      const addCurrentTile = (mf: MapFile, curZ: number, wx: number, wy: number) => {
+        const grid = mf.floors ? mf.floors[String(curZ)] : mf.layers;
+        const stack = grid?.[wy]?.[wx];
+        if (!stack || stack.length === 0) return;
+        const px = wx * TILE_SIZE;
+        const py = wy * TILE_SIZE;
+        const baseZ = (wy * 1000 + wx) * 20;
+        const sprites: Sprite[] = [];
+        let elev = 0;
+        for (let li = 0; li < stack.length; li++) {
+          const cid = stack[li];
+          const tex = assetMgr.getObjectTexture(cid, wx, wy, 0);
+          if (!tex) continue;
+          const meta = assetMgr.getObjectMeta(cid);
+          const shiftX = meta?.shiftX ?? 0;
+          const shiftY = meta?.shiftY ?? 0;
+
+          const sp = new Sprite(tex);
+          sp.x = px + TILE_SIZE - tex.width - shiftX - elev;
+          sp.y = py + TILE_SIZE - tex.height - shiftY - elev;
+
+          if (meta?.ground || meta?.clip) {
+            groundLayer.addChild(sp);
+          } else {
+            if (meta?.top) {
+              sp.zIndex = baseZ + 16 + Math.min(li, 3);
+            } else if (meta?.bottom) {
+              sp.zIndex = baseZ + 1 + Math.min(li, 4);
+            } else {
+              sp.zIndex = baseZ + 6 + Math.min(li, 4);
+            }
+            depthLayer.addChild(sp);
+            staticDepthSprites.push(sp);
+          }
+          sprites.push(sp);
+
+          if (meta?.elevation) {
+            elev = Math.min(24, elev + meta.elevation);
+          }
+          if (meta?.lightBrightness && meta.lightBrightness > 0) {
+            lightSources.push({ wx, wy, radius: Math.min(8, Math.max(2, meta.lightBrightness)) });
+          }
+
+          // Track only genuinely animated objects (water, portals, fire)
+          const tex1 = assetMgr.getObjectTexture(cid, wx, wy, 1);
+          if (tex1 && tex1 !== tex) {
+            animatedTiles.push({ sprite: sp, cid, wx, wy });
+          }
+        }
+        currentTileSprites.set(tileKey(curZ, wx, wy), sprites);
+      };
+
       const rebuildStaticMap = (mf: MapFile, curZ: number, firstZ: number, lastZ: number) => {
         lowerFloorsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
         upperFloorsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
@@ -545,6 +597,7 @@ export const GameViewport: React.FC<Props> = ({
         staticDepthSprites = [];
         animatedTiles = [];
         lightSources = [];
+        currentTileSprites.clear();
 
         // 1. Lower floors (z > curZ, drawn below current floor with oblique +(z - curZ)*32 offset)
         if (mf.floors && lastZ > curZ) {
@@ -554,58 +607,18 @@ export const GameViewport: React.FC<Props> = ({
         }
 
         // 2. Current floor (curZ) with shared 45° depth sorting
-        const activeGrid = mf.floors ? mf.floors[String(curZ)] : mf.layers;
-
-        for (let wy = 0; wy < mf.height; wy++) {
-          for (let wx = 0; wx < mf.width; wx++) {
-            const px = wx * TILE_SIZE;
-            const py = wy * TILE_SIZE;
-            const baseZ = (wy * 1000 + wx) * 20;
-
-            if (activeGrid) {
-              const stack = activeGrid[wy]?.[wx];
-              if (!stack || stack.length === 0) continue;
-              let elev = 0;
-              for (let li = 0; li < stack.length; li++) {
-                const cid = stack[li];
-                const tex = assetMgr.getObjectTexture(cid, wx, wy, 0);
-                if (!tex) continue;
-                const meta = assetMgr.getObjectMeta(cid);
-                const shiftX = meta?.shiftX ?? 0;
-                const shiftY = meta?.shiftY ?? 0;
-
-                const sp = new Sprite(tex);
-                sp.x = px + TILE_SIZE - tex.width - shiftX - elev;
-                sp.y = py + TILE_SIZE - tex.height - shiftY - elev;
-
-                if (meta?.ground || meta?.clip) {
-                  groundLayer.addChild(sp);
-                } else {
-                  if (meta?.top) {
-                    sp.zIndex = baseZ + 16 + Math.min(li, 3);
-                  } else if (meta?.bottom) {
-                    sp.zIndex = baseZ + 1 + Math.min(li, 4);
-                  } else {
-                    sp.zIndex = baseZ + 6 + Math.min(li, 4);
-                  }
-                  depthLayer.addChild(sp);
-                  staticDepthSprites.push(sp);
-                }
-
-                if (meta?.elevation) {
-                  elev = Math.min(24, elev + meta.elevation);
-                }
-                if (meta?.lightBrightness && meta.lightBrightness > 0) {
-                  lightSources.push({ wx, wy, radius: Math.min(8, Math.max(2, meta.lightBrightness)) });
-                }
-
-                // Track only genuinely animated objects (water, portals, fire)
-                const tex1 = assetMgr.getObjectTexture(cid, wx, wy, 1);
-                if (tex1 && tex1 !== tex) {
-                  animatedTiles.push({ sprite: sp, cid, wx, wy });
-                }
-              }
-            } else if (mf.tiles) {
+        if (mf.floors) {
+          for (let wy = 0; wy < mf.height; wy++) {
+            for (let wx = 0; wx < mf.width; wx++) {
+              addCurrentTile(mf, curZ, wx, wy);
+            }
+          }
+        } else if (mf.tiles) {
+          for (let wy = 0; wy < mf.height; wy++) {
+            for (let wx = 0; wx < mf.width; wx++) {
+              const px = wx * TILE_SIZE;
+              const py = wy * TILE_SIZE;
+              const baseZ = (wy * 1000 + wx) * 20;
               const ch = mf.tiles[wy]?.[wx] ?? "#";
               const cid = TILE_CLIENT_IDS[ch];
               if (!cid) continue;
@@ -637,35 +650,54 @@ export const GameViewport: React.FC<Props> = ({
           }
         }
 
-        // 3. Upper floors / roofs (z < curZ, automatically hidden when player steps indoors!)
-        if (mf.floors && firstZ < curZ) {
-          for (let z = curZ - 1; z >= firstZ; z--) {
-            renderFloorInto(upperFloorsLayer, mf, z, curZ);
+        // 3. Upper floors / roofs. Build the whole range that can ever be
+        // visible for this curZ. The layer fades out when the player is under
+        // a roof, without rebuilding the sprites.
+        if (mf.floors && curZ - 1 >= 4) {
+          const avail = Object.keys(mf.floors).map(Number).filter((n) => !Number.isNaN(n));
+          const minAvail = avail.length ? Math.min(...avail) : curZ;
+          const upperMinZ = curZ <= 7 ? minAvail : Math.max(8, curZ - 2);
+          if (upperMinZ < curZ) {
+            for (let z = curZ - 1; z >= upperMinZ; z--) {
+              renderFloorInto(upperFloorsLayer, mf, z, curZ);
+            }
           }
         }
+
+        upperFloorsLayer.alpha = firstZ < curZ ? 1 : 0;
+        roofFadeTarget = upperFloorsLayer.alpha;
 
         builtMapRef = mf;
         builtZRef = curZ;
-        builtFirstZRef = firstZ;
         builtLastZRef = lastZ;
       };
 
-      const rebuildUpperFloorsOnly = (mf: MapFile, curZ: number, firstZ: number) => {
-        upperFloorsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
-        if (mf.floors && firstZ < curZ) {
-          for (let z = curZ - 1; z >= firstZ; z--) {
-            renderFloorInto(upperFloorsLayer, mf, z, curZ);
+      // Replaces only the affected tile after a door/window/rotate update.
+      const applyTileUpdate = (update: TileUpdate, mf: MapFile, curZ: number) => {
+        if (update.mapId !== mf.id || update.z !== curZ) return;
+        if (mf.floors) {
+          const grid = mf.floors[String(curZ)];
+          if (grid && grid[update.y]) {
+            grid[update.y][update.x] = update.layers;
           }
-          upperFloorsLayer.alpha = optionsRef.current.floorFading ? 0.05 : 1;
-          roofFadeTarget = 1;
-        } else {
-          upperFloorsLayer.alpha = 0;
-          roofFadeTarget = 0;
         }
-        builtFirstZRef = firstZ;
+        const key = tileKey(curZ, update.x, update.y);
+        const old = currentTileSprites.get(key);
+        if (old) {
+          for (const sp of old) {
+            if (sp.parent) sp.parent.removeChild(sp);
+            sp.destroy();
+          }
+          currentTileSprites.delete(key);
+          staticDepthSprites = staticDepthSprites.filter((sp) => !old.includes(sp));
+        }
+        animatedTiles = animatedTiles.filter((at) => !(at.wx === update.x && at.wy === update.y));
+        lightSources = lightSources.filter((ls) => !(ls.wx === update.x && ls.wy === update.y));
+        addCurrentTile(mf, curZ, update.x, update.y);
       };
 
       let lastWaterTick = -1;
+      let lastTileSeq = 0;
 
       app.ticker.add(() => {
         const st = stateRef.current;
@@ -682,18 +714,24 @@ export const GameViewport: React.FC<Props> = ({
           ? calcVisibleFloors(mf, curZ, curTileX, curTileY)
           : { firstZ: curZ, lastZ: curZ };
 
-        // Rebuild full static map when map, floor Z, or lower floors change; fast-update roofs when stepping indoors/outdoors
+        // Rebuild the static map only when the map or the current floor changes.
+        // Roof visibility is a layer fade, so it never rebuilds sprites.
         if (assetMgr.ready) {
-          if (builtMapRef !== mf || builtZRef !== curZ || builtLastZRef !== lastZ) {
+          if (builtMapRef?.id !== mf.id || builtZRef !== curZ || builtLastZRef !== lastZ) {
             rebuildStaticMap(mf, curZ, firstZ, lastZ);
-          } else if (builtFirstZRef !== firstZ) {
-            rebuildUpperFloorsOnly(mf, curZ, firstZ);
+          }
+          const tu = tileUpdateRef.current;
+          if (tu && tu.seq !== lastTileSeq) {
+            lastTileSeq = tu.seq;
+            applyTileUpdate(tu, mf, curZ);
           }
         }
 
-        // Smooth Kondra-style roof fading (~160ms)
+        // Smooth roof fade: hides all upper floors while the player is under a
+        // roof, without the old rebuild/alpha-reset flicker.
+        roofFadeTarget = firstZ < curZ ? 1 : 0;
         if (optionsRef.current.floorFading && Math.abs(upperFloorsLayer.alpha - roofFadeTarget) > 0.01) {
-          upperFloorsLayer.alpha += (roofFadeTarget - upperFloorsLayer.alpha) * 0.22;
+          upperFloorsLayer.alpha += (roofFadeTarget - upperFloorsLayer.alpha) * 0.18;
         } else {
           upperFloorsLayer.alpha = roofFadeTarget;
         }
@@ -830,11 +868,11 @@ export const GameViewport: React.FC<Props> = ({
           }
 
           const outfitTex = ent.outfitId
-            ? assetMgr.getOutfitTexture(ent.outfitId, ent.dir, isMoving, walkAnimTick, outfitToColors(ent.outfit))
+            ? assetMgr.getOutfitTexture(ent.outfitId, ent.dir, isMoving, walkAnimTick, outfitSpecToColors(ent.outfit))
             : null;
 
+          let sp = entitySprites.get(ent.id);
           if (outfitTex) {
-            let sp = entitySprites.get(ent.id);
             if (!sp) {
               sp = new Sprite(outfitTex);
               depthLayer.addChild(sp);
@@ -842,16 +880,21 @@ export const GameViewport: React.FC<Props> = ({
             } else if (sp.texture !== outfitTex) {
               sp.texture = outfitTex;
             }
+          }
+          if (sp) {
+            // Keep the previous texture while a new outfit sheet is loading,
+            // instead of making the creature disappear for a frame.
+            const tex = outfitTex ?? sp.texture;
             // Tibia 45° oblique creature displacement (-8px, -8px)
-            sp.x = px + TILE_SIZE - outfitTex.width - 8;
-            sp.y = py + TILE_SIZE - outfitTex.height - 8;
+            sp.x = px + TILE_SIZE - tex.width - 8;
+            sp.y = py + TILE_SIZE - tex.height - 8;
             sp.zIndex = (Math.round(ry) * 1000 + Math.round(rx)) * 20 + 12;
           }
 
           // HP bar above creature (shifted -8, -8 to match creature displacement)
           const pct = Math.max(0, Math.min(1, ent.hp / Math.max(1, ent.maxHp)));
           const barCol = pct > 0.6 ? 0x22c55e : pct > 0.3 ? 0xeab308 : 0xef4444;
-          if (optionsRef.current.showNames) {
+          if (optionsRef.current.showNames && ent.kind !== "npc") {
             gBars.rect(px - 5, py - 13, 26, 4).fill(0x000000);
             gBars.rect(px - 4, py - 12, Math.round(24 * pct), 2).fill(barCol);
           }
@@ -878,7 +921,7 @@ export const GameViewport: React.FC<Props> = ({
                 fontFamily: "Verdana",
                 fontSize: 9,
                 fontWeight: "bold",
-                fill: ent.kind === "player" ? "#86efac" : "#fca5a5",
+                fill: ent.kind === "player" ? "#86efac" : ent.kind === "npc" ? "#fde047" : "#fca5a5",
                 stroke: { color: "#000000", width: 2 },
               }),
             });

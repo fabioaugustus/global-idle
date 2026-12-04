@@ -121,6 +121,8 @@ func (g *Gateway) handleDatapack(w http.ResponseWriter, r *http.Request) {
 		"spells":   g.Mgr.DP.Spells,
 		"hunts":    g.Mgr.DP.HuntList,
 		"maps":     g.Mgr.DP.Maps,
+		"npcs":     g.Mgr.DP.NPCs,
+		"shops":    g.Mgr.DP.Shops,
 	})
 }
 
@@ -147,6 +149,7 @@ type clientMessage struct {
 	Slot       string         `json:"slot,omitempty"`
 	Text       string         `json:"text,omitempty"`
 	TargetID   string         `json:"targetId,omitempty"`
+	NPCID      string         `json:"npcId,omitempty"`
 	ActionType string         `json:"actionType,omitempty"`
 	ActionID   string         `json:"actionId,omitempty"`
 	Outfit     *db.OutfitSpec `json:"outfit,omitempty"`
@@ -238,7 +241,15 @@ func (g *Gateway) handleWS(w http.ResponseWriter, r *http.Request) {
 				_ = client.SendJSON(map[string]any{"type": "error", "message": err.Error()})
 			}
 		case "sell_item":
-			if err := g.Mgr.SellItem(ps, msg.ItemID); err != nil {
+			if err := g.Mgr.SellItem(ps, msg.ItemID, msg.Count); err != nil {
+				_ = client.SendJSON(map[string]any{"type": "error", "message": err.Error()})
+			}
+		case "request_shop":
+			if err := g.Mgr.RequestShop(ps); err != nil {
+				_ = client.SendJSON(map[string]any{"type": "error", "message": err.Error()})
+			}
+		case "npc_trade":
+			if err := g.Mgr.OpenNpcShop(ps, msg.NPCID); err != nil {
 				_ = client.SendJSON(map[string]any{"type": "error", "message": err.Error()})
 			}
 		case "equip_item":
