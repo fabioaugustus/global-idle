@@ -129,13 +129,14 @@ func parseOTBMTree(raw []byte) (*otbmNode, error) {
 }
 
 type OTBMMultiFloor struct {
-	OriginX  int
-	OriginY  int
-	DefaultZ int
-	Width    int
-	Height   int
-	Towns    []OTBMTown
-	Floors   map[int][][][]uint32
+	OriginX   int
+	OriginY   int
+	DefaultZ  int
+	Width     int
+	Height    int
+	Towns     []OTBMTown
+	Floors    map[int][][][]uint32
+	Teleports map[Pos]Pos
 }
 
 // LoadOTBMMultiFloor parses an OTBM file and extracts floors [minZ..maxZ] in one pass.
@@ -195,6 +196,7 @@ func LoadOTBMMultiFloor(path string, minZ, maxZ, originX, originY, width, height
 	}
 
 	floors := make(map[int][][][]uint32, maxZ-minZ+1)
+	teleports := make(map[Pos]Pos)
 	for z := minZ; z <= maxZ; z++ {
 		grid := make([][][]uint32, height)
 		for y := 0; y < height; y++ {
@@ -261,6 +263,9 @@ func LoadOTBMMultiFloor(path string, minZ, maxZ, originX, originY, width, height
 				if itemID > 0 {
 					stack = append(stack, itemID)
 				}
+				if dest, ok := parseOTBMItemTeleport(itemNode.props[2:], originX, originY); ok {
+					teleports[Pos{X: lx, Y: ly, Z: baseZ}] = dest
+				}
 			}
 
 			grid[ly][lx] = stack
@@ -268,14 +273,47 @@ func LoadOTBMMultiFloor(path string, minZ, maxZ, originX, originY, width, height
 	}
 
 	return &OTBMMultiFloor{
-		OriginX:  originX,
-		OriginY:  originY,
-		DefaultZ: defaultZ,
-		Width:    width,
-		Height:   height,
-		Towns:    towns,
-		Floors:   floors,
+		OriginX:   originX,
+		OriginY:   originY,
+		DefaultZ:  defaultZ,
+		Width:     width,
+		Height:    height,
+		Towns:     towns,
+		Floors:    floors,
+		Teleports: teleports,
 	}, nil
+}
+
+// parseOTBMItemTeleport scans OTBM item attributes for OTBM_ATTR_TELE_DEST (8).
+func parseOTBMItemTeleport(props []byte, originX, originY int) (Pos, bool) {
+	off := 0
+	for off < len(props) {
+		attr := props[off]
+		off++
+		switch attr {
+		case 4, 5, 10, 12, 14, 16: // uint16 attrs (actionId, uniqueId, depotId, houseDoorId, etc.)
+			off += 2
+		case 15, 22: // uint8 attrs (count, charges)
+			off++
+		case 6, 7: // length-prefixed string (text, desc)
+			if off+2 > len(props) {
+				return Pos{}, false
+			}
+			slen := int(binary.LittleEndian.Uint16(props[off : off+2]))
+			off += 2 + slen
+		case 8: // OTBM_ATTR_TELE_DEST: uint16 x, uint16 y, uint8 z
+			if off+5 > len(props) {
+				return Pos{}, false
+			}
+			dx := int(binary.LittleEndian.Uint16(props[off : off+2]))
+			dy := int(binary.LittleEndian.Uint16(props[off+2 : off+4]))
+			dz := int(props[off+4])
+			return Pos{X: dx - originX, Y: dy - originY, Z: dz}, true
+		default:
+			return Pos{}, false
+		}
+	}
+	return Pos{}, false
 }
 
 // LoadOTBMRegion parses an OTBM file and extracts a (width x height) floor region.

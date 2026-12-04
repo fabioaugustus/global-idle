@@ -102,6 +102,30 @@ export interface ItemStack {
   count: number;
 }
 
+export interface OutfitSpec {
+  id: number;
+  head: string;
+  body: string;
+  legs: string;
+  feet: string;
+}
+
+export interface ActionSlot {
+  key: string; // "F1" .. "F12"
+  kind: "empty" | "spell" | "item" | "text";
+  actionId?: string;
+  text?: string;
+}
+
+export interface ClientOptions {
+  dynamicLighting: boolean;
+  nightMode: boolean;
+  floorFading: boolean;
+  healthCircle: boolean;
+  showNames: boolean;
+  chatOn: boolean;
+}
+
 export interface Character {
   id: number;
   name: string;
@@ -116,6 +140,8 @@ export interface Character {
   activeHunt: string;
   equipment: Record<string, number>;
   backpack: ItemStack[];
+  depot?: ItemStack[];
+  outfit?: OutfitSpec;
   idleRules: IdleRules;
 }
 
@@ -125,6 +151,7 @@ export interface EntityState {
   name: string;
   spriteKey: string;
   outfitId?: number;
+  outfit?: OutfitSpec;
   x: number;
   y: number;
   z?: number;
@@ -156,6 +183,27 @@ export interface FloatingText {
   color: string;
 }
 
+export interface VisualMissile {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  missileId: number;
+}
+
+export interface ScreenMessage {
+  kind: "look" | "loot" | "warn" | "info";
+  text: string;
+}
+
+export interface ChatBubble {
+  entityId: string;
+  name: string;
+  text: string;
+  x: number;
+  y: number;
+}
+
 export interface StatePacket {
   type: "state";
   zoneId: string;
@@ -167,6 +215,9 @@ export interface StatePacket {
   entities: EntityState[];
   loot?: GroundLoot[];
   effects?: VisualEffect[];
+  missiles?: VisualMissile[];
+  screenMessages?: ScreenMessage[];
+  chatBubbles?: ChatBubble[];
   floatingTexts?: FloatingText[];
   logs?: string[];
   sessionKills: number;

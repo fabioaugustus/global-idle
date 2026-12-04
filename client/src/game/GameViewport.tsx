@@ -1,11 +1,61 @@
 import React, { useEffect, useRef } from "react";
 import { Application, Container, Graphics, Sprite, Text, TextStyle } from "pixi.js";
-import { ItemDef, MapFile, StatePacket } from "../types";
-import { tibia14Assets } from "./Tibia14Assets";
+import { ClientOptions, ItemDef, MapFile, OutfitSpec, StatePacket } from "../types";
+import { OutfitColors, tibia14Assets } from "./Tibia14Assets";
+
+function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function outfitToColors(o?: OutfitSpec): OutfitColors | undefined {
+  if (!o) return undefined;
+  return {
+    head: hexToRgb(o.head, [215, 175, 120]),
+    body: hexToRgb(o.body, [52, 92, 168]),
+    legs: hexToRgb(o.legs, [78, 72, 64]),
+    feet: hexToRgb(o.feet, [56, 42, 32]),
+  };
+}
 
 const TILE_SIZE = 32;
 const ZOOM = 2;
 const STEP_MS = 220;
+
+const DIR_KEYS = new Set([
+  "w", "a", "s", "d",
+  "q", "e", "z", "c",
+  "arrowup", "arrowdown", "arrowleft", "arrowright",
+]);
+
+function deltaForKey(k: string): [number, number] {
+  switch (k) {
+    case "w":
+    case "arrowup":
+      return [0, -1];
+    case "s":
+    case "arrowdown":
+      return [0, 1];
+    case "a":
+    case "arrowleft":
+      return [-1, 0];
+    case "d":
+    case "arrowright":
+      return [1, 0];
+    case "q":
+      return [-1, -1];
+    case "e":
+      return [1, -1];
+    case "z":
+      return [-1, 1];
+    case "c":
+      return [1, 1];
+    default:
+      return [0, 0];
+  }
+}
 
 const TILE_CLIENT_IDS: Record<string, number> = {
   ".": 106,
@@ -21,9 +71,14 @@ interface Props {
   state: StatePacket | null;
   mapFile: MapFile | null;
   items: Record<string, ItemDef>;
+  options: ClientOptions;
+  externalWalkTarget?: { x: number; y: number; seq: number } | null;
   onMove: (dx: number, dy: number) => void;
+  onTurn: (dx: number, dy: number) => void;
   onMoveTo: (x: number, y: number) => void;
   onUseTile: (x: number, y: number) => void;
+  onLookTile: (x: number, y: number) => void;
+  onRotateTile: (x: number, y: number) => void;
 }
 
 interface VisualMotion {
@@ -53,6 +108,57 @@ interface ActiveEffect {
   y: number;
   key: string;
   born: number;
+  sprite?: Sprite;
+}
+
+const EFFECT_KEY_TO_ID: Record<string, number> = {
+  blood: 1,
+  poff: 3,
+  exori: 7,
+  teleport: 11,
+  heal: 13,
+  fire: 16,
+  levelup: 30,
+};
+
+// Mirrors OTClient's MapView::calcFirstVisibleFloor / calcLastVisibleFloor
+function calcVisibleFloors(mf: MapFile, curZ: number, tileX: number, tileY: number): { firstZ: number; lastZ: number } {
+  if (!mf.floors) return { firstZ: curZ, lastZ: curZ };
+  const avail = Object.keys(mf.floors).map(Number).filter((n) => !Number.isNaN(n));
+  if (avail.length === 0) return { firstZ: curZ, lastZ: curZ };
+  const minAvail = Math.min(...avail);
+  const maxAvail = Math.max(...avail);
+
+  // Last (lowest) visible floor: sea level (7) when above ground, or curZ + 2 underground
+  const lastZ = curZ <= 7 ? Math.min(7, maxAvail) : Math.min(curZ + 2, maxAvail);
+
+  // First (highest) visible floor: hide roofs above player if any tile in 3x3 physically or geometrically above has ground
+  let firstZ = curZ <= 7 ? minAvail : Math.max(8, curZ - 2);
+  const hasRoofAt = (z: number, x: number, y: number): boolean => {
+    const stack = mf.floors?.[String(z)]?.[y]?.[x];
+    if (!stack || stack.length === 0) return false;
+    for (const cid of stack) {
+      const meta = tibia14Assets.getObjectMeta(cid);
+      if (meta?.ground) return true;
+    }
+    return false;
+  };
+
+  for (let ix = -1; ix <= 1 && firstZ < curZ; ix++) {
+    for (let iy = -1; iy <= 1 && firstZ < curZ; iy++) {
+      // Check center tile and cardinal neighbors (like OTClient's isLookPossible)
+      if (ix !== 0 && iy !== 0) continue;
+      for (let dz = 1; curZ - dz >= firstZ; dz++) {
+        const uz = curZ - dz;
+        // Physically above (x, y, z-dz) OR geometrically above coveredUp (x+dz, y+dz, z-dz)
+        if (hasRoofAt(uz, tileX + ix, tileY + iy) || hasRoofAt(uz, tileX + ix + dz, tileY + iy + dz)) {
+          firstZ = Math.max(firstZ, uz + 1);
+          break;
+        }
+      }
+    }
+  }
+  return { firstZ: Math.min(curZ, firstZ), lastZ: Math.max(curZ, lastZ) };
 }
 
 interface TileHighlight {
@@ -69,26 +175,101 @@ interface AnimatedTileRef {
   wy: number;
 }
 
-export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, onMoveTo, onUseTile }) => {
+function getTileStepMs(mf: MapFile | null, x: number, y: number, z: number): number {
+  if (!mf) return STEP_MS;
+  const grid = mf.floors ? mf.floors[String(z)] : mf.layers;
+  const stack = grid?.[y]?.[x];
+  if (stack && stack.length > 0) {
+    for (const cid of stack) {
+      const meta = tibia14Assets.getObjectMeta(cid);
+      if (meta?.ground && meta.groundSpeed && meta.groundSpeed > 0) {
+        // Tibia groundSpeed: ~100 (stone paving) is fast, ~150 (cobble) is baseline, ~250 (sand/mud) is slower
+        const scaled = Math.round(STEP_MS * (meta.groundSpeed / 150));
+        return Math.max(150, Math.min(340, scaled));
+      }
+    }
+  }
+  return STEP_MS;
+}
+
+interface ActiveMissile {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  missileId: number;
+  born: number;
+  sprite?: Sprite;
+}
+
+interface ActiveChat {
+  x: number;
+  y: number;
+  born: number;
+  node: Text;
+}
+
+interface LightSource {
+  wx: number;
+  wy: number;
+  radius: number;
+}
+
+export const GameViewport: React.FC<Props> = ({
+  state,
+  mapFile,
+  items,
+  options,
+  externalWalkTarget,
+  onMove,
+  onTurn,
+  onMoveTo,
+  onUseTile,
+  onLookTile,
+  onRotateTile,
+}) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const lightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<StatePacket | null>(state);
   const mapRef = useRef<MapFile | null>(mapFile);
   const itemsRef = useRef<Record<string, ItemDef>>(items);
+  const optionsRef = useRef<ClientOptions>(options);
   const motionsRef = useRef<Map<string, VisualMotion>>(new Map());
   const zoneRef = useRef<string>("");
   const camOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const highlightRef = useRef<TileHighlight | null>(null);
   const floatsRef = useRef<ActiveFloat[]>([]);
   const effectsRef = useRef<ActiveEffect[]>([]);
+  const missilesRef = useRef<ActiveMissile[]>([]);
+  const chatsRef = useRef<ActiveChat[]>([]);
   const floatLayerRef = useRef<Container | null>(null);
+  const effectLayerRef = useRef<Container | null>(null);
   const lastMoveSentRef = useRef<number>(0);
   const heldKeysRef = useRef<string[]>([]);
+  const autoWalkRef = useRef<{ x: number; y: number; z: number; lastSentPos: string; stuck: number } | null>(null);
   const onMoveRef = useRef(onMove);
+  const onTurnRef = useRef(onTurn);
+  const onMoveToRef = useRef(onMoveTo);
   onMoveRef.current = onMove;
+  onTurnRef.current = onTurn;
+  onMoveToRef.current = onMoveTo;
 
   stateRef.current = state;
   mapRef.current = mapFile;
   itemsRef.current = items;
+  optionsRef.current = options;
+
+  // Trigger A* auto-walk when user clicks on the Minimap
+  useEffect(() => {
+    if (!externalWalkTarget) return;
+    const st = stateRef.current;
+    const me = st?.entities?.find((e) => e.id === `p-${st.character.id}`);
+    const curZ = me?.z ?? mapRef.current?.defaultZ ?? 7;
+    highlightRef.current = { x: externalWalkTarget.x, y: externalWalkTarget.y, color: 0x38bdf8, born: performance.now() };
+    autoWalkRef.current = { x: externalWalkTarget.x, y: externalWalkTarget.y, z: curZ, lastSentPos: "", stuck: 0 };
+    lastMoveSentRef.current = performance.now();
+    onMoveToRef.current(externalWalkTarget.x, externalWalkTarget.y);
+  }, [externalWalkTarget]);
 
   useEffect(() => {
     if (!state) return;
@@ -137,8 +318,9 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           prev.toX = ent.x;
           prev.toY = ent.y;
           prev.startMs = now;
-          // Constant pixel velocity (no lurching or braking between consecutive steps)
-          prev.durationMs = Math.max(80, Math.round(STEP_MS * Math.max(0.35, dist)));
+          const tileBaseMs = getTileStepMs(mapRef.current, ent.x, ent.y, entZ);
+          // Constant pixel velocity adjusted for official Tibia groundSpeed (stone vs grass vs mud/sand)
+          prev.durationMs = Math.max(80, Math.round(tileBaseMs * Math.max(0.35, dist)));
           prev.moving = true;
         }
       }
@@ -169,24 +351,50 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
         effectsRef.current.push({ x: ef.x, y: ef.y, key: ef.effectKey, born: now });
       }
     }
+    if (state.missiles) {
+      for (const ms of state.missiles) {
+        missilesRef.current.push({ ...ms, born: now });
+      }
+    }
+    if (state.chatBubbles && floatLayerRef.current) {
+      for (const cb of state.chatBubbles) {
+        const node = new Text({
+          text: `${cb.name} says:\n${cb.text}`,
+          style: new TextStyle({
+            fontFamily: "Verdana",
+            fontSize: 9,
+            fontWeight: "bold",
+            fill: "#fde047",
+            align: "center",
+            stroke: { color: "#000000", width: 2.5 },
+          }),
+        });
+        node.anchor.set(0.5, 1);
+        floatLayerRef.current.addChild(node);
+        chatsRef.current.push({ x: cb.x, y: cb.y, born: now, node });
+      }
+    }
   }, [state]);
 
   useEffect(() => {
-    const DIR_KEYS = new Set(["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
-    const deltaForKey = (k: string): [number, number] => {
-      if (k === "w" || k === "arrowup") return [0, -1];
-      if (k === "s" || k === "arrowdown") return [0, 1];
-      if (k === "a" || k === "arrowleft") return [-1, 0];
-      if (k === "d" || k === "arrowright") return [1, 0];
-      return [0, 0];
-    };
-
     const onDown = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "SELECT") return;
       const k = e.key.toLowerCase();
       if (!DIR_KEYS.has(k)) return;
+      // In Chat On mode, letter keys (WASD/QEZC) are reserved for chat; arrow keys still move
+      if (optionsRef.current.chatOn && !k.startsWith("arrow")) return;
       e.preventDefault();
       if (e.repeat) return;
+
+      // Any manual key cancels click auto-walk (classic Tibia behavior)
+      autoWalkRef.current = null;
+
+      // Ctrl + WASD / Arrows rotates the character in place without walking
+      if (e.ctrlKey) {
+        const [dx, dy] = deltaForKey(k);
+        if (dx !== 0 || dy !== 0) onTurnRef.current(dx, dy);
+        return;
+      }
 
       // Most recently pressed key always takes priority (instant corner turning along walls)
       const list = heldKeysRef.current.filter((x) => x !== k);
@@ -261,26 +469,74 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
       const cameraContainer = new Container();
       worldRoot.addChild(cameraContainer);
 
+      const lowerFloorsLayer = new Container();
       const groundLayer = new Container();
       const depthLayer = new Container();
       depthLayer.sortableChildren = true;
+      const upperFloorsLayer = new Container();
+      const effectLayer = new Container();
       const gBars = new Graphics();
       const gEffects = new Graphics();
       const labelLayer = new Container();
       const floatLayer = new Container();
       floatLayerRef.current = floatLayer;
+      effectLayerRef.current = effectLayer;
 
-      cameraContainer.addChild(groundLayer, depthLayer, gBars, gEffects, labelLayer, floatLayer);
+      cameraContainer.addChild(
+        lowerFloorsLayer,
+        groundLayer,
+        depthLayer,
+        upperFloorsLayer,
+        effectLayer,
+        gBars,
+        gEffects,
+        labelLayer,
+        floatLayer
+      );
 
       let builtMapRef: MapFile | null = null;
       let builtZRef = -999;
+      let builtFirstZRef = -999;
+      let builtLastZRef = -999;
+      let roofFadeTarget = 1;
       let staticDepthSprites: Sprite[] = [];
       let animatedTiles: AnimatedTileRef[] = [];
+      let lightSources: LightSource[] = [];
       const entitySprites = new Map<string, Sprite>();
       const lootSprites = new Map<string, Sprite>();
       const labelCache = new Map<string, Text>();
 
-      const rebuildStaticMap = (mf: MapFile, z: number) => {
+      const renderFloorInto = (container: Container, mf: MapFile, z: number, curZ: number) => {
+        const grid = mf.floors?.[String(z)];
+        if (!grid) return;
+        const offsetPx = (z - curZ) * TILE_SIZE;
+        for (let wy = 0; wy < mf.height; wy++) {
+          for (let wx = 0; wx < mf.width; wx++) {
+            const stack = grid[wy]?.[wx];
+            if (!stack || stack.length === 0) continue;
+            const px = wx * TILE_SIZE + offsetPx;
+            const py = wy * TILE_SIZE + offsetPx;
+            let elev = 0;
+            for (let li = 0; li < stack.length; li++) {
+              const cid = stack[li];
+              const tex = assetMgr.getObjectTexture(cid, wx, wy, 0);
+              if (!tex) continue;
+              const meta = assetMgr.getObjectMeta(cid);
+              const shiftX = meta?.shiftX ?? 0;
+              const shiftY = meta?.shiftY ?? 0;
+              const sp = new Sprite(tex);
+              sp.x = px + TILE_SIZE - tex.width - shiftX - elev;
+              sp.y = py + TILE_SIZE - tex.height - shiftY - elev;
+              container.addChild(sp);
+              if (meta?.elevation) elev = Math.min(24, elev + meta.elevation);
+            }
+          }
+        }
+      };
+
+      const rebuildStaticMap = (mf: MapFile, curZ: number, firstZ: number, lastZ: number) => {
+        lowerFloorsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+        upperFloorsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
         groundLayer.removeChildren().forEach((c) => c.destroy());
         for (const sp of staticDepthSprites) {
           depthLayer.removeChild(sp);
@@ -288,8 +544,17 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
         }
         staticDepthSprites = [];
         animatedTiles = [];
+        lightSources = [];
 
-        const activeGrid = mf.floors ? mf.floors[String(z)] : mf.layers;
+        // 1. Lower floors (z > curZ, drawn below current floor with oblique +(z - curZ)*32 offset)
+        if (mf.floors && lastZ > curZ) {
+          for (let z = lastZ; z > curZ; z--) {
+            renderFloorInto(lowerFloorsLayer, mf, z, curZ);
+          }
+        }
+
+        // 2. Current floor (curZ) with shared 45° depth sorting
+        const activeGrid = mf.floors ? mf.floors[String(curZ)] : mf.layers;
 
         for (let wy = 0; wy < mf.height; wy++) {
           for (let wx = 0; wx < mf.width; wx++) {
@@ -330,6 +595,9 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
                 if (meta?.elevation) {
                   elev = Math.min(24, elev + meta.elevation);
                 }
+                if (meta?.lightBrightness && meta.lightBrightness > 0) {
+                  lightSources.push({ wx, wy, radius: Math.min(8, Math.max(2, meta.lightBrightness)) });
+                }
 
                 // Track only genuinely animated objects (water, portals, fire)
                 const tex1 = assetMgr.getObjectTexture(cid, wx, wy, 1);
@@ -368,8 +636,33 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
             }
           }
         }
+
+        // 3. Upper floors / roofs (z < curZ, automatically hidden when player steps indoors!)
+        if (mf.floors && firstZ < curZ) {
+          for (let z = curZ - 1; z >= firstZ; z--) {
+            renderFloorInto(upperFloorsLayer, mf, z, curZ);
+          }
+        }
+
         builtMapRef = mf;
-        builtZRef = z;
+        builtZRef = curZ;
+        builtFirstZRef = firstZ;
+        builtLastZRef = lastZ;
+      };
+
+      const rebuildUpperFloorsOnly = (mf: MapFile, curZ: number, firstZ: number) => {
+        upperFloorsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+        if (mf.floors && firstZ < curZ) {
+          for (let z = curZ - 1; z >= firstZ; z--) {
+            renderFloorInto(upperFloorsLayer, mf, z, curZ);
+          }
+          upperFloorsLayer.alpha = optionsRef.current.floorFading ? 0.05 : 1;
+          roofFadeTarget = 1;
+        } else {
+          upperFloorsLayer.alpha = 0;
+          roofFadeTarget = 0;
+        }
+        builtFirstZRef = firstZ;
       };
 
       let lastWaterTick = -1;
@@ -382,10 +675,27 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
         const myId = `p-${st.character.id}`;
         const me = (st.entities ?? []).find((e) => e.id === myId);
         const curZ = me?.z ?? mf.defaultZ ?? 7;
+        const curTileX = me ? me.x : Math.floor(mf.width / 2);
+        const curTileY = me ? me.y : Math.floor(mf.height / 2);
 
-        // Rebuild static map ONLY when map, floor Z, or door state changes
-        if ((builtMapRef !== mf || builtZRef !== curZ) && assetMgr.ready) {
-          rebuildStaticMap(mf, curZ);
+        const { firstZ, lastZ } = assetMgr.ready
+          ? calcVisibleFloors(mf, curZ, curTileX, curTileY)
+          : { firstZ: curZ, lastZ: curZ };
+
+        // Rebuild full static map when map, floor Z, or lower floors change; fast-update roofs when stepping indoors/outdoors
+        if (assetMgr.ready) {
+          if (builtMapRef !== mf || builtZRef !== curZ || builtLastZRef !== lastZ) {
+            rebuildStaticMap(mf, curZ, firstZ, lastZ);
+          } else if (builtFirstZRef !== firstZ) {
+            rebuildUpperFloorsOnly(mf, curZ, firstZ);
+          }
+        }
+
+        // Smooth Kondra-style roof fading (~160ms)
+        if (optionsRef.current.floorFading && Math.abs(upperFloorsLayer.alpha - roofFadeTarget) > 0.01) {
+          upperFloorsLayer.alpha += (roofFadeTarget - upperFloorsLayer.alpha) * 0.22;
+        } else {
+          upperFloorsLayer.alpha = roofFadeTarget;
         }
 
         const now = performance.now();
@@ -410,21 +720,44 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
 
         const myMotion = motionsRef.current.get(myId);
 
-        // 60fps-synchronized continuous stepping (zero 50ms interval jitter / rubber-banding)
+        // 60fps-synchronized continuous stepping (WASD/QEZC) or A* Click Auto-Walk
         if (heldKeysRef.current.length > 0) {
+          autoWalkRef.current = null;
+          const topKey = heldKeysRef.current[heldKeysRef.current.length - 1];
+          const [dx, dy] = deltaForKey(topKey);
+          const curTileMs = myMotion
+            ? getTileStepMs(mf, Math.round(myMotion.toX), Math.round(myMotion.toY), curZ)
+            : STEP_MS;
+          const stepDelay = dx !== 0 && dy !== 0 ? Math.round(curTileMs * Math.SQRT2) : curTileMs;
           const remainingMs = myMotion?.moving
             ? myMotion.durationMs - (now - myMotion.startMs)
             : 0;
-          if (remainingMs <= 20 && now - lastMoveSentRef.current >= STEP_MS - 20) {
-            const topKey = heldKeysRef.current[heldKeysRef.current.length - 1];
-            let dx = 0, dy = 0;
-            if (topKey === "w" || topKey === "arrowup") dy = -1;
-            else if (topKey === "s" || topKey === "arrowdown") dy = 1;
-            else if (topKey === "a" || topKey === "arrowleft") dx = -1;
-            else if (topKey === "d" || topKey === "arrowright") dx = 1;
-            if (dx !== 0 || dy !== 0) {
-              lastMoveSentRef.current = now;
-              onMoveRef.current(dx, dy);
+          if ((dx !== 0 || dy !== 0) && remainingMs <= 20 && now - lastMoveSentRef.current >= stepDelay - 20) {
+            lastMoveSentRef.current = now;
+            onMoveRef.current(dx, dy);
+          }
+        } else if (autoWalkRef.current && me) {
+          const aw = autoWalkRef.current;
+          if (aw.z !== curZ || (me.x === aw.x && me.y === aw.y)) {
+            autoWalkRef.current = null;
+          } else {
+            const curTileMs = getTileStepMs(mf, me.x, me.y, curZ);
+            const remainingMs = myMotion?.moving
+              ? myMotion.durationMs - (now - myMotion.startMs)
+              : 0;
+            if (remainingMs <= 20 && now - lastMoveSentRef.current >= curTileMs - 15) {
+              const posKey = `${me.x},${me.y}`;
+              if (aw.lastSentPos === posKey) {
+                aw.stuck++;
+                if (aw.stuck >= 2) {
+                  autoWalkRef.current = null;
+                }
+              } else {
+                aw.lastSentPos = posKey;
+                aw.stuck = 0;
+                lastMoveSentRef.current = now;
+                onMoveToRef.current(aw.x, aw.y);
+              }
             }
           }
         }
@@ -432,9 +765,8 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
         const camWorldX = myMotion ? myMotion.renderX : Math.floor(mf.width / 2);
         const camWorldY = myMotion ? myMotion.renderY : Math.floor(mf.height / 2);
 
-        const sidebarTiles = 196 / (TILE_SIZE * ZOOM);
-        const camOriginX = camWorldX - (viewTilesX - sidebarTiles) / 2;
-        const camOriginY = camWorldY - viewTilesY / 2 + 1.0;
+        const camOriginX = camWorldX - viewTilesX / 2;
+        const camOriginY = camWorldY - viewTilesY / 2 + 0.2;
         camOriginRef.current = { x: camOriginX, y: camOriginY };
 
         // Pan the entire static map in 1 GPU transform — ZERO flickering!
@@ -498,7 +830,7 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           }
 
           const outfitTex = ent.outfitId
-            ? assetMgr.getOutfitTexture(ent.outfitId, ent.dir, isMoving, walkAnimTick)
+            ? assetMgr.getOutfitTexture(ent.outfitId, ent.dir, isMoving, walkAnimTick, outfitToColors(ent.outfit))
             : null;
 
           if (outfitTex) {
@@ -519,8 +851,24 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           // HP bar above creature (shifted -8, -8 to match creature displacement)
           const pct = Math.max(0, Math.min(1, ent.hp / Math.max(1, ent.maxHp)));
           const barCol = pct > 0.6 ? 0x22c55e : pct > 0.3 ? 0xeab308 : 0xef4444;
-          gBars.rect(px - 5, py - 13, 26, 4).fill(0x000000);
-          gBars.rect(px - 4, py - 12, Math.round(24 * pct), 2).fill(barCol);
+          if (optionsRef.current.showNames) {
+            gBars.rect(px - 5, py - 13, 26, 4).fill(0x000000);
+            gBars.rect(px - 4, py - 12, Math.round(24 * pct), 2).fill(barCol);
+          }
+
+          // Optional OTClient Health & Mana Circle around player
+          if (ent.id === myId && optionsRef.current.healthCircle) {
+            const cx = px + 8;
+            const cy = py + 8;
+            const r = 22;
+            const mpPct = Math.max(0, Math.min(1, st.character.mp / Math.max(1, st.character.maxMp)));
+            // Left arc (HP)
+            gBars.arc(cx, cy, r, Math.PI * 0.72, Math.PI * 1.28).stroke({ color: 0x111111, width: 3.5, alpha: 0.7 });
+            gBars.arc(cx, cy, r, Math.PI * (1.28 - 0.56 * pct), Math.PI * 1.28).stroke({ color: barCol, width: 2.2, alpha: 0.92 });
+            // Right arc (Mana)
+            gBars.arc(cx, cy, r, -Math.PI * 0.28, Math.PI * 0.28).stroke({ color: 0x111111, width: 3.5, alpha: 0.7 });
+            gBars.arc(cx, cy, r, Math.PI * (0.28 - 0.56 * mpPct), Math.PI * 0.28).stroke({ color: 0x3b82f6, width: 2.2, alpha: 0.92 });
+          }
 
           let label = labelCache.get(ent.id);
           if (!label) {
@@ -538,6 +886,7 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
             labelLayer.addChild(label);
             labelCache.set(ent.id, label);
           }
+          label.visible = optionsRef.current.showNames;
           label.x = px + 8;
           label.y = py - 14;
         }
@@ -578,17 +927,124 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
           }
         }
 
-        effectsRef.current = effectsRef.current.filter((ef) => now - ef.born < 450);
+        // Official Tibia 14 Animated Magic Effects (sprites from appearances-index.json)
+        const nextEffects: ActiveEffect[] = [];
         for (const ef of effectsRef.current) {
-          const progress = (now - ef.born) / 450;
-          const px = ef.x * TILE_SIZE + 16;
-          const py = ef.y * TILE_SIZE + 16;
-          const col =
-            ef.key === "heal" ? 0x38bdf8 :
-            ef.key === "fire" ? 0xf97316 :
-            ef.key === "exori" ? 0xfacc15 :
-            ef.key === "levelup" ? 0xfef08a : 0xef4444;
-          gEffects.circle(px, py, 6 + progress * 10).stroke({ color: col, width: 2, alpha: 1 - progress });
+          const age = now - ef.born;
+          if (age >= 550) {
+            if (ef.sprite) {
+              effectLayer.removeChild(ef.sprite);
+              ef.sprite.destroy();
+            }
+            continue;
+          }
+          const progress = age / 550;
+          const effId = EFFECT_KEY_TO_ID[ef.key] ?? 1;
+          const tex = assetMgr.getEffectTexture(effId, progress);
+          if (tex) {
+            if (!ef.sprite) {
+              ef.sprite = new Sprite(tex);
+              effectLayer.addChild(ef.sprite);
+            } else if (ef.sprite.texture !== tex) {
+              ef.sprite.texture = tex;
+            }
+            ef.sprite.x = ef.x * TILE_SIZE + TILE_SIZE - tex.width;
+            ef.sprite.y = ef.y * TILE_SIZE + TILE_SIZE - tex.height;
+          } else {
+            const px = ef.x * TILE_SIZE + 16;
+            const py = ef.y * TILE_SIZE + 16;
+            gEffects.circle(px, py, 6 + progress * 10).stroke({ color: 0x38bdf8, width: 2, alpha: 1 - progress });
+          }
+          nextEffects.push(ef);
+        }
+        effectsRef.current = nextEffects;
+
+        // Official Tibia 14 Animated Missiles (GFB, SD, arrows, spears)
+        const nextMissiles: ActiveMissile[] = [];
+        for (const ms of missilesRef.current) {
+          const age = now - ms.born;
+          if (age >= 240) {
+            if (ms.sprite) {
+              effectLayer.removeChild(ms.sprite);
+              ms.sprite.destroy();
+            }
+            continue;
+          }
+          const t = age / 240;
+          const tex = assetMgr.getMissileTexture(ms.missileId, ms.toX - ms.fromX, ms.toY - ms.fromY);
+          if (tex) {
+            if (!ms.sprite) {
+              ms.sprite = new Sprite(tex);
+              effectLayer.addChild(ms.sprite);
+            }
+            const curX = ms.fromX + (ms.toX - ms.fromX) * t;
+            const curY = ms.fromY + (ms.toY - ms.fromY) * t;
+            ms.sprite.x = curX * TILE_SIZE + TILE_SIZE - tex.width;
+            ms.sprite.y = curY * TILE_SIZE + TILE_SIZE - tex.height;
+          }
+          nextMissiles.push(ms);
+        }
+        missilesRef.current = nextMissiles;
+
+        // Yellow Local Chat Bubbles above speaker heads (3.5s)
+        const nextChats: ActiveChat[] = [];
+        for (const cb of chatsRef.current) {
+          const age = now - cb.born;
+          if (age >= 3500) {
+            floatLayer.removeChild(cb.node);
+            cb.node.destroy();
+            continue;
+          }
+          cb.node.x = cb.x * TILE_SIZE + 8;
+          cb.node.y = cb.y * TILE_SIZE - 26;
+          cb.node.alpha = age > 2800 ? Math.max(0, (3500 - age) / 700) : 1;
+          nextChats.push(cb);
+        }
+        chatsRef.current = nextChats;
+
+        // Dynamic Lighting Overlay (caves z >= 8 or Night Mode + torch/magic light sources)
+        const lCanvas = lightCanvasRef.current;
+        if (lCanvas) {
+          const cw = app.screen.width;
+          const ch = app.screen.height;
+          if (lCanvas.width !== cw || lCanvas.height !== ch) {
+            lCanvas.width = cw;
+            lCanvas.height = ch;
+          }
+          const lctx = lCanvas.getContext("2d");
+          if (lctx) {
+            lctx.clearRect(0, 0, cw, ch);
+            const wantDark = optionsRef.current.dynamicLighting && (curZ >= 8 || optionsRef.current.nightMode);
+            if (wantDark) {
+              const darkness = curZ >= 8 ? 0.72 : 0.44;
+              lctx.globalCompositeOperation = "source-over";
+              lctx.fillStyle = `rgba(6, 10, 22, ${darkness})`;
+              lctx.fillRect(0, 0, cw, ch);
+
+              lctx.globalCompositeOperation = "destination-out";
+              const punchLight = (wx: number, wy: number, radiusTiles: number) => {
+                const sx = (wx - camOriginX + 0.5) * TILE_SIZE * ZOOM;
+                const sy = (wy - camOriginY + 0.5) * TILE_SIZE * ZOOM;
+                const rPx = radiusTiles * TILE_SIZE * ZOOM;
+                if (sx + rPx < 0 || sy + rPx < 0 || sx - rPx > cw || sy - rPx > ch) return;
+                const grad = lctx.createRadialGradient(sx, sy, rPx * 0.12, sx, sy, rPx);
+                grad.addColorStop(0, "rgba(0,0,0,1)");
+                grad.addColorStop(0.65, "rgba(0,0,0,0.65)");
+                grad.addColorStop(1, "rgba(0,0,0,0)");
+                lctx.fillStyle = grad;
+                lctx.beginPath();
+                lctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+                lctx.fill();
+              };
+
+              // Player aura light (classic Tibia utevo lux / ambient light)
+              punchLight(camWorldX, camWorldY, 4.2);
+              // Map torches, fires, lamps, and braziers from appearances.dat lightBrightness
+              for (const ls of lightSources) {
+                punchLight(ls.wx, ls.wy, ls.radius);
+              }
+            }
+          }
         }
 
         // Floating text (in world coords)
@@ -633,23 +1089,54 @@ export const GameViewport: React.FC<Props> = ({ state, mapFile, items, onMove, o
 
   return (
     <div
-      ref={hostRef}
       className="full-viewport-canvas"
+      style={{ position: "relative" }}
       onClick={(e) => {
         const pos = getTileFromPointer(e);
-        if (pos) {
-          highlightRef.current = { x: pos.wx, y: pos.wy, color: 0x38bdf8, born: performance.now() };
-          onMoveTo(pos.wx, pos.wy);
+        if (!pos) return;
+        if (e.shiftKey) {
+          highlightRef.current = { x: pos.wx, y: pos.wy, color: 0x4ade80, born: performance.now() };
+          onLookTile(pos.wx, pos.wy);
+          return;
         }
+        highlightRef.current = { x: pos.wx, y: pos.wy, color: 0x38bdf8, born: performance.now() };
+        const st = stateRef.current;
+        const me = st?.entities?.find((en) => en.id === `p-${st.character.id}`);
+        const curZ = me?.z ?? mapRef.current?.defaultZ ?? 7;
+        // Start continuous A* auto-walk to clicked destination
+        autoWalkRef.current = { x: pos.wx, y: pos.wy, z: curZ, lastSentPos: "", stuck: 0 };
+        lastMoveSentRef.current = performance.now();
+        onMoveTo(pos.wx, pos.wy);
       }}
       onContextMenu={(e) => {
         e.preventDefault();
         const pos = getTileFromPointer(e);
-        if (pos) {
-          highlightRef.current = { x: pos.wx, y: pos.wy, color: 0xfacc15, born: performance.now() };
-          onUseTile(pos.wx, pos.wy);
+        if (!pos) return;
+        if (e.shiftKey) {
+          highlightRef.current = { x: pos.wx, y: pos.wy, color: 0x4ade80, born: performance.now() };
+          onLookTile(pos.wx, pos.wy);
+          return;
         }
+        if (e.ctrlKey) {
+          highlightRef.current = { x: pos.wx, y: pos.wy, color: 0xc084fc, born: performance.now() };
+          onRotateTile(pos.wx, pos.wy);
+          return;
+        }
+        highlightRef.current = { x: pos.wx, y: pos.wy, color: 0xfacc15, born: performance.now() };
+        onUseTile(pos.wx, pos.wy);
       }}
-    />
+    >
+      <div ref={hostRef} style={{ width: "100%", height: "100%" }} />
+      <canvas
+        ref={lightCanvasRef}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          pointerEvents: "none",
+        }}
+      />
+    </div>
   );
 };

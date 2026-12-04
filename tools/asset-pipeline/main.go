@@ -50,14 +50,17 @@ type AppearanceSummary struct {
 	Animated      bool     `json:"animated,omitempty"`
 	Blocking      bool     `json:"blocking,omitempty"`
 	Ground        bool     `json:"ground,omitempty"`
+	GroundSpeed   uint32   `json:"groundSpeed,omitempty"`
 	Clip          bool     `json:"clip,omitempty"`
 	Bottom        bool     `json:"bottom,omitempty"`
 	Top           bool     `json:"top,omitempty"`
 	Stackable     bool     `json:"stackable,omitempty"`
 	Pickupable    bool     `json:"pickupable,omitempty"`
-	ShiftX        int32    `json:"shiftX,omitempty"`
-	ShiftY        int32    `json:"shiftY,omitempty"`
-	Elevation     uint32   `json:"elevation,omitempty"`
+	ShiftX          int32    `json:"shiftX,omitempty"`
+	ShiftY          int32    `json:"shiftY,omitempty"`
+	Elevation       uint32   `json:"elevation,omitempty"`
+	LightBrightness uint32   `json:"lightBrightness,omitempty"`
+	LightColor      uint32   `json:"lightColor,omitempty"`
 }
 
 type AppearancesIndex struct {
@@ -511,6 +514,15 @@ func parseFlags(b []byte, out *AppearanceSummary) {
 		switch num {
 		case 1:
 			out.Ground = true
+			if typ == protowire.BytesType {
+				bb, m := protowire.ConsumeBytes(b)
+				if m < 0 {
+					return
+				}
+				parseBank(bb, out)
+				b = b[m:]
+				continue
+			}
 		case 2:
 			out.Clip = true
 		case 3:
@@ -519,6 +531,16 @@ func parseFlags(b []byte, out *AppearanceSummary) {
 			out.Top = true
 		case 6:
 			out.Stackable = true
+		case 7: // light { uint32 brightness = 1; uint32 color = 2; }
+			if typ == protowire.BytesType {
+				lb, m := protowire.ConsumeBytes(b)
+				if m < 0 {
+					return
+				}
+				parseLight(lb, out)
+				b = b[m:]
+				continue
+			}
 		case 13:
 			out.Blocking = true
 		case 18:
@@ -568,6 +590,58 @@ func parseShift(b []byte, out *AppearanceSummary) {
 				out.ShiftX = int32(v)
 			} else if num == 2 {
 				out.ShiftY = int32(v)
+			}
+			b = b[m:]
+		} else {
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return
+			}
+			b = b[m:]
+		}
+	}
+}
+
+func parseBank(b []byte, out *AppearanceSummary) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			break
+		}
+		b = b[n:]
+		if num == 1 && typ == protowire.VarintType {
+			v, m := protowire.ConsumeVarint(b)
+			if m < 0 {
+				return
+			}
+			out.GroundSpeed = uint32(v)
+			b = b[m:]
+		} else {
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return
+			}
+			b = b[m:]
+		}
+	}
+}
+
+func parseLight(b []byte, out *AppearanceSummary) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			break
+		}
+		b = b[n:]
+		if typ == protowire.VarintType {
+			v, m := protowire.ConsumeVarint(b)
+			if m < 0 {
+				return
+			}
+			if num == 1 {
+				out.LightBrightness = uint32(v)
+			} else if num == 2 {
+				out.LightColor = uint32(v)
 			}
 			b = b[m:]
 		} else {

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Datapack, IdleRules, TargetPriority } from "../types";
+import { FloatingWindow } from "./FloatingWindow";
 
 interface Props {
   initialTab: "combat" | "healing" | "presets";
@@ -33,17 +34,12 @@ export const HelperModal: React.FC<Props> = ({ initialTab, rules, datapack, onUp
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-box tibia-dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="tibia-window-title">
-          <span className="tibia-window-title-left">
-            <img className="ui-icon" src="/assets/tibia14-ui/images/skin/classic/icon-analyticsselector-widget.png" alt="" />
-            Idle Helper — Preset {rules.activePreset + 1} ({presets[rules.activePreset]?.name ?? "Custom"})
-          </span>
-          <button className="tibia-btn" style={{ padding: "1px 6px" }} onClick={onClose}>X</button>
-        </div>
-
-        <div className="tibia-window-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <FloatingWindow
+      title={`Idle Helper — Preset ${rules.activePreset + 1} (${presets[rules.activePreset]?.name ?? "Custom"})`}
+      width={420}
+      onClose={onClose}
+    >
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 4 }}>
           <div style={{ display: "flex", gap: 4 }}>
             <button className={`tibia-btn ${tab === "combat" ? "active" : ""}`} style={{ flex: 1 }} onClick={() => setTab("combat")}>
               Combate
@@ -227,7 +223,6 @@ export const HelperModal: React.FC<Props> = ({ initialTab, rules, datapack, onUp
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </FloatingWindow>
   );
 };

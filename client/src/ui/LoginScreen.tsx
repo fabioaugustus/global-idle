@@ -44,68 +44,88 @@ export const LoginScreen: React.FC<Props> = ({ apiBase, onAuthenticated }) => {
 
   return (
     <div className="login-wrapper">
-      <img
-        src="/assets/tibia14-ui/images/skin/classic/client-dragon-logo-regular.png"
-        alt="Tibia"
-        style={{ height: 74, imageRendering: "pixelated" }}
-      />
-      <div className="tibia-dialog" style={{ width: 330 }}>
-        <div className="tibia-window-title">
-          <span className="tibia-window-title-left">
-            <img className="ui-icon" src="/assets/tibia14-ui/images/skin/classic/icon-battlelist-knight.png" alt="" />
-            Tibia Idle — Client 14
-          </span>
-          <span style={{ color: "#f0d040" }}>Go + PixiJS</span>
-        </div>
-        <form onSubmit={submit} className="tibia-window-body" style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12 }}>
-          <div style={{ display: "flex", gap: 4 }}>
-            <button type="button" className={`tibia-btn ${mode === "login" ? "active" : ""}`} style={{ flex: 1 }} onClick={() => setMode("login")}>
-              Login
-            </button>
-            <button type="button" className={`tibia-btn ${mode === "register" ? "active" : ""}`} style={{ flex: 1 }} onClick={() => setMode("register")}>
-              Create Account
-            </button>
-          </div>
-
-          <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-            Account:
-            <input className="tibia-input" value={username} onChange={(e) => setUsername(e.target.value)} required />
-          </label>
-
-          <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-            Password:
-            <input className="tibia-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </label>
-
-          {mode === "register" && (
-            <>
-              <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                Character Name:
-                <input className="tibia-input" value={charName} onChange={(e) => setCharName(e.target.value)} required />
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                Vocation:
-                <select className="tibia-select" value={vocation} onChange={(e) => setVocation(e.target.value)}>
-                  <option value="Knight">Knight</option>
-                  <option value="Paladin">Paladin</option>
-                  <option value="Sorcerer">Sorcerer</option>
-                  <option value="Druid">Druid</option>
-                </select>
-              </label>
-            </>
-          )}
-
-          {error && <div style={{ color: "#ff7070", fontSize: 10 }}>{error}</div>}
-
-          <button type="submit" className="tibia-btn active" disabled={loading}>
-            {loading ? "Connecting..." : mode === "login" ? "Enter Game" : "Create & Enter"}
-          </button>
-
-          <div style={{ fontSize: 10, color: "#aaa", textAlign: "center" }}>
-            Demo account: <b>111111</b> / <b>tibia</b>
-          </div>
-        </form>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+        <img
+          src="/assets/burnblade-ui/- Resources/swords.png"
+          alt=""
+          style={{ height: 42, filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.9))" }}
+        />
+        <span style={{ fontFamily: "Georgia, serif", fontSize: 34, fontWeight: 900, letterSpacing: 3, color: "#f3d082", textShadow: "0 3px 10px #000" }}>
+          TIBIA IDLE
+        </span>
       </div>
+      <form onSubmit={submit} className="bb-login-box">
+        <div style={{ display: "flex", gap: 6, marginBottom: 4 }}>
+          <button
+            type="button"
+            className={`bb-btn ${mode === "login" ? "primary" : ""}`}
+            style={{ flex: 1, padding: "5px 0" }}
+            onClick={() => setMode("login")}
+          >
+            Login
+          </button>
+          <button
+            type="button"
+            className={`bb-btn ${mode === "register" ? "primary" : ""}`}
+            style={{ flex: 1, padding: "5px 0" }}
+            onClick={() => setMode("register")}
+          >
+            Create Account
+          </button>
+        </div>
+
+        <input
+          className="bb-login-input"
+          placeholder="Account Name"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          required
+        />
+
+        <input
+          className="bb-login-input"
+          type="password"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+
+        {mode === "register" && (
+          <>
+            <input
+              className="bb-login-input"
+              placeholder="Character Name"
+              value={charName}
+              onChange={(e) => setCharName(e.target.value)}
+              required
+            />
+            <select
+              className="bb-login-input"
+              style={{ cursor: "pointer" }}
+              value={vocation}
+              onChange={(e) => setVocation(e.target.value)}
+            >
+              <option value="Knight" style={{ background: "#1a1512" }}>Knight</option>
+              <option value="Paladin" style={{ background: "#1a1512" }}>Paladin</option>
+              <option value="Sorcerer" style={{ background: "#1a1512" }}>Sorcerer</option>
+              <option value="Druid" style={{ background: "#1a1512" }}>Druid</option>
+            </select>
+          </>
+        )}
+
+        {error && <div style={{ color: "#f87171", fontSize: 11, textAlign: "center" }}>{error}</div>}
+
+        <div className="bb-login-btn-wrap">
+          <button type="submit" className="bb-login-btn" disabled={loading}>
+            {loading ? "..." : mode === "login" ? "LOGIN" : "PLAY"}
+          </button>
+        </div>
+
+        <div style={{ fontSize: 10, color: "#b4a38d", textAlign: "center" }}>
+          Demo: <b style={{ color: "#fde68a" }}>111111</b> / <b style={{ color: "#fde68a" }}>tibia</b>
+        </div>
+      </form>
     </div>
   );
 };

@@ -44,6 +44,7 @@ type MapTemplate struct {
 	Layers        [][][]uint32
 	Floors        map[int][][][]uint32
 	FloorWalkable map[int][]bool
+	Teleports     map[Pos]Pos
 }
 
 func NewMapTemplate(mf *datapack.MapFile, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) *MapTemplate {
@@ -194,35 +195,76 @@ func (m *MapTemplate) TileAt(p Pos) byte {
 	return m.Tiles[p.Y*m.Width+p.X]
 }
 
-func (m *MapTemplate) ToggleDoorAt(p Pos, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) (bool, []uint32, bool) {
+// UseInteractableAt applies ONLY official Canary datapack interactions (doors, windows, transformOnUse, ladders, sewers).
+// Walls and non-interactive items are NEVER mutated.
+func (m *MapTemplate) UseInteractableAt(
+	p Pos,
+	blockingIDs, groundIDs map[uint32]bool,
+	floorChanges map[uint32]string,
+	inter datapack.CanaryInteractions,
+) (bool, []uint32, string) {
 	if !m.InBounds(p) {
-		return false, nil, false
+		return false, nil, "none"
 	}
 	stack := m.StackAt(p)
-	if len(stack) < 2 {
-		return false, nil, false
+	if len(stack) == 0 {
+		return false, nil, "none"
 	}
-	for i := len(stack) - 1; i >= 1; i-- {
+	for i := len(stack) - 1; i >= 0; i-- {
 		cid := stack[i]
-		if blockingIDs[cid] {
-			for delta := uint32(1); delta <= 2; delta++ {
-				if !blockingIDs[cid+delta] {
-					stack[i] = cid + delta
-					m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
-					return true, stack, true
-				}
-			}
-		} else {
-			for delta := uint32(1); delta <= 2; delta++ {
-				if cid > delta && blockingIDs[cid-delta] {
-					stack[i] = cid - delta
-					m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
-					return true, stack, false
-				}
-			}
+		if inter.Depots[cid] {
+			return false, nil, "depot"
+		}
+		if inter.LaddersUp[cid] {
+			return false, nil, "ladder_up"
+		}
+		if inter.SewersDown[cid] {
+			return false, nil, "sewer_down"
+		}
+		if inter.RopeSpots[cid] {
+			return false, nil, "rope_spot"
+		}
+		if inter.LockedDoors[cid] {
+			return false, nil, "locked"
+		}
+		if target, ok := inter.Doors[cid]; ok {
+			stack[i] = target
+			m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
+			return true, stack, "door"
+		}
+		if target, ok := inter.Windows[cid]; ok {
+			stack[i] = target
+			m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
+			return true, stack, "window"
+		}
+		if target, ok := inter.UseTransforms[cid]; ok {
+			stack[i] = target
+			m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
+			return true, stack, "use"
 		}
 	}
-	return false, nil, false
+	return false, nil, "none"
+}
+
+// RotateItemAt rotates a rotatable furniture item using Canary's official items.xml rotateTo table.
+func (m *MapTemplate) RotateItemAt(
+	p Pos,
+	blockingIDs, groundIDs map[uint32]bool,
+	floorChanges map[uint32]string,
+	inter datapack.CanaryInteractions,
+) (bool, []uint32) {
+	if !m.InBounds(p) {
+		return false, nil
+	}
+	stack := m.StackAt(p)
+	for i := len(stack) - 1; i >= 0; i-- {
+		if target, ok := inter.RotateTo[stack[i]]; ok {
+			stack[i] = target
+			m.recalcWalkable(p, blockingIDs, groundIDs, floorChanges)
+			return true, stack
+		}
+	}
+	return false, nil
 }
 
 func (m *MapTemplate) recalcWalkable(p Pos, blockingIDs, groundIDs map[uint32]bool, floorChanges map[uint32]string) {

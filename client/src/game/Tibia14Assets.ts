@@ -27,18 +27,22 @@ export interface AppearanceSummary {
   layers?: number;
   animated?: boolean;
   ground?: boolean;
+  groundSpeed?: number;
   clip?: boolean;
   bottom?: boolean;
   top?: boolean;
   shiftX?: number;
   shiftY?: number;
   elevation?: number;
+  lightBrightness?: number;
+  lightColor?: number;
 }
 
 interface AppearancesIndex {
   objects: Record<string, AppearanceSummary>;
   outfits: Record<string, AppearanceSummary>;
   effects: Record<string, AppearanceSummary>;
+  missiles?: Record<string, AppearanceSummary>;
 }
 
 export interface OutfitColors {
@@ -396,6 +400,28 @@ export class Tibia14AssetManager {
       }
     }
 
+    // 5. Official Tibia 14 magic effect sprites (blood, poff, exori, teleport, heal, fire, levelup)
+    for (const eid of [1, 3, 7, 11, 13, 16, 30]) {
+      const eff = this.index.effects[String(eid)];
+      if (eff?.spriteIds) {
+        for (const sid of eff.spriteIds) {
+          if (sid > 0) spriteIds.add(sid);
+        }
+      }
+    }
+
+    // 6. Official Tibia 14 missile sprites (spear, bolt, arrow, fire/GFB, SD)
+    if (this.index.missiles) {
+      for (const mid of [1, 2, 3, 4, 11, 31]) {
+        const mis = this.index.missiles[String(mid)];
+        if (mis?.spriteIds) {
+          for (const sid of mis.spriteIds) {
+            if (sid > 0) spriteIds.add(sid);
+          }
+        }
+      }
+    }
+
     // Resolve unique spritesheet PNG files
     const sheetFiles = new Set<string>();
     for (const sid of spriteIds) {
@@ -432,6 +458,31 @@ export class Tibia14AssetManager {
     // Warm UI item icons so Equipment / Backpack / Shop render immediately
     onProgress?.(total, total, "Preparando ícones de itens...");
     await Promise.all(itemClientIds.map((cid) => this.getObjectDataURL(cid)));
+  }
+
+  public getEffectTexture(effectId: number, progress: number): Texture | null {
+    if (!this.ready || !this.index) return null;
+    const eff = this.index.effects[String(effectId)];
+    if (!eff || !eff.spriteIds?.length) return null;
+    const pW = Math.max(1, eff.patternWidth ?? 1);
+    const pH = Math.max(1, eff.patternHeight ?? 1);
+    const stride = pW * pH;
+    const phases = Math.max(1, Math.floor(eff.spriteIds.length / stride));
+    const phase = Math.min(phases - 1, Math.max(0, Math.floor(progress * phases)));
+    const sid = eff.spriteIds[phase * stride] ?? eff.spriteIds[0];
+    return this.getSpriteTexture(sid);
+  }
+
+  public getMissileTexture(missileId: number, dx: number, dy: number): Texture | null {
+    if (!this.ready || !this.index?.missiles) return null;
+    const mis = this.index.missiles[String(missileId)];
+    if (!mis || !mis.spriteIds?.length) return null;
+    // Tibia 3x3 missile grid: px = sign(dx)+1 (0..2), py = sign(dy)+1 (0..2)
+    const px = dx < 0 ? 0 : dx > 0 ? 2 : 1;
+    const py = dy < 0 ? 0 : dy > 0 ? 2 : 1;
+    const pW = Math.max(1, mis.patternWidth ?? 3);
+    const idx = (py * pW + px) % mis.spriteIds.length;
+    return this.getSpriteTexture(mis.spriteIds[idx] ?? mis.spriteIds[0]);
   }
 }
 

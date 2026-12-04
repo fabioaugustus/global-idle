@@ -26,19 +26,41 @@ type VisualEffect struct {
 	EffectKey string `json:"effectKey"`
 }
 
+type VisualMissile struct {
+	FromX     int `json:"fromX"`
+	FromY     int `json:"fromY"`
+	ToX       int `json:"toX"`
+	ToY       int `json:"toY"`
+	MissileID int `json:"missileId"`
+}
+
+type ScreenMessage struct {
+	Kind string `json:"kind"` // "look" | "loot" | "warn" | "info"
+	Text string `json:"text"`
+}
+
+type ChatBubble struct {
+	EntityID string `json:"entityId"`
+	Name     string `json:"name"`
+	Text     string `json:"text"`
+	X        int    `json:"x"`
+	Y        int    `json:"y"`
+}
+
 type EntityState struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"` // "player" or "monster"
-	Name      string `json:"name"`
-	SpriteKey string `json:"spriteKey"`
-	OutfitID  uint32 `json:"outfitId,omitempty"`
-	X         int    `json:"x"`
-	Y         int    `json:"y"`
-	Z         int    `json:"z"`
-	Dir       string `json:"dir"`
-	HP        int    `json:"hp"`
-	MaxHP     int    `json:"maxHp"`
-	Level     int    `json:"level,omitempty"`
+	ID        string         `json:"id"`
+	Kind      string         `json:"kind"` // "player" or "monster"
+	Name      string         `json:"name"`
+	SpriteKey string         `json:"spriteKey"`
+	OutfitID  uint32         `json:"outfitId,omitempty"`
+	Outfit    *db.OutfitSpec `json:"outfit,omitempty"`
+	X         int            `json:"x"`
+	Y         int            `json:"y"`
+	Z         int            `json:"z"`
+	Dir       string         `json:"dir"`
+	HP        int            `json:"hp"`
+	MaxHP     int            `json:"maxHp"`
+	Level     int            `json:"level,omitempty"`
 }
 
 type GroundLoot struct {
@@ -51,22 +73,25 @@ type GroundLoot struct {
 }
 
 type StatePacket struct {
-	Type          string          `json:"type"`
-	ZoneID        string          `json:"zoneId"`
-	ZoneName      string          `json:"zoneName"`
-	IsHub         bool            `json:"isHub"`
-	MapID         string          `json:"mapId"`
-	Character     *db.Character   `json:"character"`
-	XPNextLevel   int64           `json:"xpNextLevel"`
-	Entities      []EntityState   `json:"entities"`
-	Loot          []GroundLoot    `json:"loot,omitempty"`
-	Effects       []VisualEffect  `json:"effects,omitempty"`
-	FloatingTexts []FloatingText  `json:"floatingTexts,omitempty"`
-	Logs          []string        `json:"logs,omitempty"`
-	SessionKills  int             `json:"sessionKills"`
-	SessionXP     int64           `json:"sessionXp"`
-	SessionGold   int64           `json:"sessionGold"`
-	TargetID      string          `json:"targetId,omitempty"`
+	Type           string          `json:"type"`
+	ZoneID         string          `json:"zoneId"`
+	ZoneName       string          `json:"zoneName"`
+	IsHub          bool            `json:"isHub"`
+	MapID          string          `json:"mapId"`
+	Character      *db.Character   `json:"character"`
+	XPNextLevel    int64           `json:"xpNextLevel"`
+	Entities       []EntityState   `json:"entities"`
+	Loot           []GroundLoot    `json:"loot,omitempty"`
+	Effects        []VisualEffect  `json:"effects,omitempty"`
+	Missiles       []VisualMissile `json:"missiles,omitempty"`
+	FloatingTexts  []FloatingText  `json:"floatingTexts,omitempty"`
+	ScreenMessages []ScreenMessage `json:"screenMessages,omitempty"`
+	ChatBubbles    []ChatBubble    `json:"chatBubbles,omitempty"`
+	Logs           []string        `json:"logs,omitempty"`
+	SessionKills   int             `json:"sessionKills"`
+	SessionXP      int64           `json:"sessionXp"`
+	SessionGold    int64           `json:"sessionGold"`
+	TargetID       string          `json:"targetId,omitempty"`
 }
 
 type Sender interface {
@@ -88,9 +113,12 @@ type PlayerSession struct {
 	SessionKills     int
 	SessionXP        int64
 	SessionGold      int64
-	PendingEffects   []VisualEffect
-	PendingTexts     []FloatingText
-	PendingLogs      []string
+	PendingEffects  []VisualEffect
+	PendingMissiles []VisualMissile
+	PendingTexts    []FloatingText
+	PendingScreen   []ScreenMessage
+	PendingChats    []ChatBubble
+	PendingLogs     []string
 	Instance         *HuntInstance
 	mu               sync.Mutex
 }
@@ -137,6 +165,7 @@ type Manager struct {
 
 func NewManager(dp *datapack.Datapack, store *db.Store, tickInterval time.Duration, maxOfflineH float64) *Manager {
 	// If canary.otbm is present, load Montag sample city floors z=4..10 as the live Open Hub!
+	var hubTeleports map[world.Pos]world.Pos
 	if dp.OTBMPath != "" {
 		if mf, err := world.LoadOTBMMultiFloor(dp.OTBMPath, 4, 10, 0, 0, 40, 30); err == nil {
 			hubName := "Montag Hub"
@@ -155,12 +184,16 @@ func NewManager(dp *datapack.Datapack, store *db.Store, tickInterval time.Durati
 				DefaultZ: mf.DefaultZ,
 				Floors:   floorsMap,
 			}
+			hubTeleports = mf.Teleports
 		}
 	}
 
 	maps := make(map[string]*world.MapTemplate, len(dp.Maps))
 	for id, mf := range dp.Maps {
 		maps[id] = world.NewMapTemplate(mf, dp.BlockingIDs, dp.GroundIDs, dp.FloorChanges)
+	}
+	if hubMap, ok := maps["hub"]; ok && len(hubTeleports) > 0 {
+		hubMap.Teleports = hubTeleports
 	}
 	m := &Manager{
 		DP:           dp,
@@ -358,6 +391,20 @@ func (m *Manager) MovePlayerManual(ps *PlayerSession, dx, dy int) {
 	}
 }
 
+// TurnPlayer rotates the player in place (Ctrl + WASD / Arrow keys in Tibia).
+func (m *Manager) TurnPlayer(ps *PlayerSession, dx, dy int) {
+	if dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0) {
+		return
+	}
+	ps.mu.Lock()
+	ps.Dir = dirFromDelta(dx, dy)
+	isHub := ps.Instance == nil
+	ps.mu.Unlock()
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
 func (m *Manager) MovePlayerToward(ps *PlayerSession, tx, ty int) {
 	ps.mu.Lock()
 	var mt *world.MapTemplate
@@ -383,6 +430,15 @@ func (m *Manager) MovePlayerToward(ps *PlayerSession, tx, ty int) {
 }
 
 func (m *Manager) applyFloorChange(mt *world.MapTemplate, ps *PlayerSession, landed world.Pos) world.Pos {
+	// 1. Official OTBM Teleport destinations (OTBM_ATTR_TELE_DEST)
+	if mt.Teleports != nil {
+		if dest, ok := mt.Teleports[landed]; ok && mt.IsWalkable(dest) {
+			ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: dest.X, Y: dest.Y, EffectKey: "heal"})
+			ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Teleported to (%d, %d, z=%d).", dest.X, dest.Y, dest.Z))
+			return dest
+		}
+	}
+	// 2. Official Canary floorchange (stairs/ramps/holes)
 	fc := mt.FloorChangeAt(landed, m.DP.FloorChanges)
 	if fc == "" || len(mt.Floors) == 0 {
 		return landed
@@ -460,12 +516,75 @@ func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
 		}
 	}
 
-	changed, newLayers, opened := mt.ToggleDoorAt(target, m.DP.BlockingIDs, m.DP.GroundIDs, m.DP.FloorChanges)
+	changed, newLayers, action := mt.UseInteractableAt(target, m.DP.BlockingIDs, m.DP.GroundIDs, m.DP.FloorChanges, m.DP.Interactions)
+	switch action {
+	case "depot":
+		ps.PendingLogs = append(ps.PendingLogs, "You opened your depot locker.")
+		ps.mu.Unlock()
+		_ = ps.Sender.SendJSON(map[string]any{"type": "open_depot"})
+		if isHub {
+			m.broadcastHubState()
+		}
+		return
+	case "ladder_up", "rope_spot":
+		dest := world.Pos{X: target.X, Y: target.Y + 1, Z: target.Z - 1}
+		if !mt.IsWalkable(dest) {
+			dest = world.Pos{X: target.X, Y: target.Y, Z: target.Z - 1}
+		}
+		if mt.IsWalkable(dest) {
+			ps.Pos = dest
+			if action == "rope_spot" {
+				ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("You climbed up the rope spot to z=%d.", dest.Z))
+			} else {
+				ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Climbed up to z=%d.", dest.Z))
+			}
+		}
+		ps.mu.Unlock()
+		if isHub {
+			m.broadcastHubState()
+		}
+		return
+	case "sewer_down":
+		dest := world.Pos{X: target.X, Y: target.Y, Z: target.Z + 1}
+		if !mt.IsWalkable(dest) {
+			for _, off := range [4][2]int{{0, 1}, {0, -1}, {1, 0}, {-1, 0}} {
+				cand := world.Pos{X: dest.X + off[0], Y: dest.Y + off[1], Z: dest.Z}
+				if mt.IsWalkable(cand) {
+					dest = cand
+					break
+				}
+			}
+		}
+		if mt.IsWalkable(dest) {
+			ps.Pos = dest
+			ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Went down to z=%d.", dest.Z))
+		}
+		ps.mu.Unlock()
+		if isHub {
+			m.broadcastHubState()
+		}
+		return
+	case "locked":
+		ps.PendingLogs = append(ps.PendingLogs, "It is locked.")
+		ps.mu.Unlock()
+		if isHub {
+			m.broadcastHubState()
+		}
+		return
+	}
+
 	if changed {
-		if opened {
-			ps.PendingLogs = append(ps.PendingLogs, "You opened the door.")
-		} else {
-			ps.PendingLogs = append(ps.PendingLogs, "You closed the door.")
+		switch action {
+		case "door":
+			if mt.IsWalkable(target) {
+				ps.PendingLogs = append(ps.PendingLogs, "You opened the door.")
+			} else {
+				ps.PendingLogs = append(ps.PendingLogs, "You closed the door.")
+			}
+		case "window":
+			ps.PendingLogs = append(ps.PendingLogs, "You toggled the window.")
+		default:
+			ps.PendingLogs = append(ps.PendingLogs, "You used the object.")
 		}
 		zKey := strconv.Itoa(target.Z)
 		ps.mu.Unlock()
@@ -491,8 +610,237 @@ func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
 		return
 	}
 
-	ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("You inspect tile (%d, %d).", tx, ty))
+	ps.PendingLogs = append(ps.PendingLogs, "You cannot use this object.")
 	ps.mu.Unlock()
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+// LookTile returns the official Canary items.xml name and description ("You see a ...").
+func (m *Manager) LookTile(ps *PlayerSession, tx, ty int) {
+	ps.mu.Lock()
+	var mt *world.MapTemplate
+	isHub := ps.Instance == nil
+	if ps.Instance != nil {
+		mt = ps.Instance.Map
+	} else {
+		mt = m.Maps["hub"]
+	}
+	target := world.Pos{X: tx, Y: ty, Z: ps.Pos.Z}
+	if mt == nil || !mt.InBounds(target) {
+		ps.mu.Unlock()
+		return
+	}
+
+	msg := ""
+	// Check if a player is standing on the looked tile
+	if isHub {
+		m.mu.RLock()
+		for _, other := range m.hubPlayers {
+			if other == ps {
+				if ps.Pos == target {
+					msg = fmt.Sprintf("You see yourself. You are a level %d %s.", ps.Char.Level, ps.Char.Vocation)
+					break
+				}
+				continue
+			}
+			other.mu.Lock()
+			pos := other.Pos
+			name := other.Char.Name
+			lvl := other.Char.Level
+			voc := other.Char.Vocation
+			other.mu.Unlock()
+			if pos == target {
+				msg = fmt.Sprintf("You see %s (Level %d). %s is a %s.", name, lvl, name, voc)
+				break
+			}
+		}
+		m.mu.RUnlock()
+	}
+
+	if msg == "" {
+		stack := mt.StackAt(target)
+		for i := len(stack) - 1; i >= 0; i-- {
+			if meta, ok := m.DP.ItemMeta[stack[i]]; ok && meta.Name != "" {
+				art := meta.Article
+				if art != "" {
+					msg = fmt.Sprintf("You see %s %s.", art, meta.Name)
+				} else {
+					msg = fmt.Sprintf("You see %s.", meta.Name)
+				}
+				if meta.Desc != "" {
+					msg += " " + meta.Desc
+				}
+				break
+			}
+		}
+		if msg == "" {
+			msg = fmt.Sprintf("You see tile (%d, %d, z=%d).", tx, ty, target.Z)
+		}
+	}
+
+	ps.PendingLogs = append(ps.PendingLogs, msg)
+	ps.PendingScreen = append(ps.PendingScreen, ScreenMessage{
+		Kind: "look", Text: msg,
+	})
+	ps.mu.Unlock()
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+// RotateTile rotates furniture items using Canary's official items.xml rotateTo table.
+func (m *Manager) RotateTile(ps *PlayerSession, tx, ty int) {
+	ps.mu.Lock()
+	var mt *world.MapTemplate
+	isHub := ps.Instance == nil
+	if ps.Instance != nil {
+		mt = ps.Instance.Map
+	} else {
+		mt = m.Maps["hub"]
+	}
+	target := world.Pos{X: tx, Y: ty, Z: ps.Pos.Z}
+	if mt == nil || !mt.InBounds(target) {
+		ps.mu.Unlock()
+		return
+	}
+	if world.Chebyshev(ps.Pos, target) > 2 {
+		ps.PendingLogs = append(ps.PendingLogs, "You are too far away to rotate that.")
+		ps.mu.Unlock()
+		if isHub {
+			m.broadcastHubState()
+		}
+		return
+	}
+
+	changed, newLayers := mt.RotateItemAt(target, m.DP.BlockingIDs, m.DP.GroundIDs, m.DP.FloorChanges, m.DP.Interactions)
+	if changed {
+		zKey := strconv.Itoa(target.Z)
+		ps.PendingLogs = append(ps.PendingLogs, "You rotated the item.")
+		ps.mu.Unlock()
+		updatePkt := map[string]any{
+			"type":   "tile_update",
+			"mapId":  mt.ID,
+			"x":      tx,
+			"y":      ty,
+			"z":      zKey,
+			"layers": newLayers,
+		}
+		if isHub {
+			m.mu.RLock()
+			for _, p := range m.hubPlayers {
+				_ = p.Sender.SendJSON(updatePkt)
+			}
+			m.mu.RUnlock()
+			m.broadcastHubState()
+		} else {
+			_ = ps.Sender.SendJSON(updatePkt)
+		}
+		return
+	}
+
+	ps.PendingLogs = append(ps.PendingLogs, "You cannot rotate this object.")
+	ps.mu.Unlock()
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+func addStack(list []db.ItemStack, itemID, count int) []db.ItemStack {
+	for i := range list {
+		if list[i].ItemID == itemID {
+			list[i].Count += count
+			return list
+		}
+	}
+	return append(list, db.ItemStack{ItemID: itemID, Count: count})
+}
+
+func removeStack(list []db.ItemStack, itemID, count int) ([]db.ItemStack, int) {
+	for i := range list {
+		if list[i].ItemID == itemID {
+			take := count
+			if take <= 0 || take > list[i].Count {
+				take = list[i].Count
+			}
+			list[i].Count -= take
+			if list[i].Count <= 0 {
+				list = append(list[:i], list[i+1:]...)
+			}
+			return list, take
+		}
+	}
+	return list, 0
+}
+
+func (m *Manager) DepotDeposit(ps *PlayerSession, itemID, count int) {
+	ps.mu.Lock()
+	newBP, taken := removeStack(ps.Char.Backpack, itemID, count)
+	if taken == 0 {
+		ps.mu.Unlock()
+		return
+	}
+	ps.Char.Backpack = newBP
+	ps.Char.Depot = addStack(ps.Char.Depot, itemID, taken)
+	name := fmt.Sprintf("item #%d", itemID)
+	if def, ok := m.DP.Items[itemID]; ok {
+		name = def.Name
+	}
+	ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Deposited %dx %s into depot.", taken, name))
+	isHub := ps.Instance == nil
+	ps.mu.Unlock()
+	_ = m.Store.SaveCharacter(ps.Char)
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+func (m *Manager) DepotWithdraw(ps *PlayerSession, itemID, count int) {
+	ps.mu.Lock()
+	newDepot, taken := removeStack(ps.Char.Depot, itemID, count)
+	if taken == 0 {
+		ps.mu.Unlock()
+		return
+	}
+	ps.Char.Depot = newDepot
+	ps.Char.Backpack = addStack(ps.Char.Backpack, itemID, taken)
+	name := fmt.Sprintf("item #%d", itemID)
+	if def, ok := m.DP.Items[itemID]; ok {
+		name = def.Name
+	}
+	ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Withdrew %dx %s from depot.", taken, name))
+	isHub := ps.Instance == nil
+	ps.mu.Unlock()
+	_ = m.Store.SaveCharacter(ps.Char)
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+func (m *Manager) DepotDepositAll(ps *PlayerSession) {
+	ps.mu.Lock()
+	var remaining []db.ItemStack
+	moved := 0
+	for _, st := range ps.Char.Backpack {
+		def, ok := m.DP.Items[st.ItemID]
+		// Keep potions in backpack, deposit loot/equipment/valuables
+		if ok && (def.Type == "potion" || def.Type == "consumable") {
+			remaining = append(remaining, st)
+		} else {
+			ps.Char.Depot = addStack(ps.Char.Depot, st.ItemID, st.Count)
+			moved += st.Count
+		}
+	}
+	ps.Char.Backpack = remaining
+	if moved > 0 {
+		ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Deposited %d loot item(s) into depot.", moved))
+	} else {
+		ps.PendingLogs = append(ps.PendingLogs, "No loot items to deposit.")
+	}
+	isHub := ps.Instance == nil
+	ps.mu.Unlock()
+	_ = m.Store.SaveCharacter(ps.Char)
 	if isHub {
 		m.broadcastHubState()
 	}
@@ -611,7 +959,8 @@ func (m *Manager) broadcastHubState() {
 			Kind:      "player",
 			Name:      ps.Char.Name,
 			SpriteKey: "player",
-			OutfitID:  128,
+			OutfitID:  outfitIDOrDefault(ps.Char.Outfit.ID),
+			Outfit:    &ps.Char.Outfit,
 			X:         ps.Pos.X,
 			Y:         ps.Pos.Y,
 			Z:         ps.Pos.Z,
@@ -632,19 +981,29 @@ func (m *Manager) broadcastHubState() {
 	for _, ps := range players {
 		ps.mu.Lock()
 		pkt := StatePacket{
-			Type:        "state",
-			ZoneID:      "hub",
-			ZoneName:    hubName,
-			IsHub:       true,
-			MapID:       "hub",
-			Character:   ps.Char,
-			XPNextLevel: db.XPForLevel(ps.Char.Level + 1),
-			Entities:    entities,
-			Logs:        ps.PendingLogs,
-			SessionKills: ps.SessionKills,
-			SessionXP:    ps.SessionXP,
-			SessionGold:  ps.SessionGold,
+			Type:           "state",
+			ZoneID:         "hub",
+			ZoneName:       hubName,
+			IsHub:          true,
+			MapID:          "hub",
+			Character:      ps.Char,
+			XPNextLevel:    db.XPForLevel(ps.Char.Level + 1),
+			Entities:       entities,
+			Effects:        ps.PendingEffects,
+			Missiles:       ps.PendingMissiles,
+			FloatingTexts:  ps.PendingTexts,
+			ScreenMessages: ps.PendingScreen,
+			ChatBubbles:    ps.PendingChats,
+			Logs:           ps.PendingLogs,
+			SessionKills:   ps.SessionKills,
+			SessionXP:      ps.SessionXP,
+			SessionGold:    ps.SessionGold,
 		}
+		ps.PendingEffects = nil
+		ps.PendingMissiles = nil
+		ps.PendingTexts = nil
+		ps.PendingScreen = nil
+		ps.PendingChats = nil
 		ps.PendingLogs = nil
 		ps.mu.Unlock()
 		_ = ps.Sender.SendJSON(pkt)
@@ -904,7 +1263,11 @@ func (h *HuntInstance) tick() {
 			if ps.Char.HP <= 0 {
 				ps.Char.HP = ps.Char.MaxHP
 				ps.Char.MP = ps.Char.MaxMP
-				ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("You were defeated by %s! Returned safely to Thais Hub.", mon.Def.Name))
+				ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("You were defeated by %s!", mon.Def.Name))
+				_ = ps.Sender.SendJSON(map[string]any{
+					"type":   "player_dead",
+					"killer": mon.Def.Name,
+				})
 				go h.mgr.EnterHub(ps)
 				return
 			}
@@ -918,7 +1281,8 @@ func (h *HuntInstance) tick() {
 		Kind:      "player",
 		Name:      ps.Char.Name,
 		SpriteKey: "player",
-		OutfitID:  128,
+		OutfitID:  outfitIDOrDefault(ps.Char.Outfit.ID),
+		Outfit:    &ps.Char.Outfit,
 		X:         ps.Pos.X,
 		Y:         ps.Pos.Y,
 		Dir:       ps.Dir,
@@ -945,25 +1309,31 @@ func (h *HuntInstance) tick() {
 	}
 
 	pkt := StatePacket{
-		Type:          "state",
-		ZoneID:        h.Hunt.ID,
-		ZoneName:      h.Hunt.Name,
-		IsHub:         false,
-		MapID:         h.Hunt.MapFile,
-		Character:     ps.Char,
-		XPNextLevel:   db.XPForLevel(ps.Char.Level + 1),
-		Entities:      entities,
-		Loot:          h.Loot,
-		Effects:       ps.PendingEffects,
-		FloatingTexts: ps.PendingTexts,
-		Logs:          ps.PendingLogs,
-		SessionKills:  ps.SessionKills,
-		SessionXP:     ps.SessionXP,
-		SessionGold:   ps.SessionGold,
-		TargetID:      ps.TargetID,
+		Type:           "state",
+		ZoneID:         h.Hunt.ID,
+		ZoneName:       h.Hunt.Name,
+		IsHub:          false,
+		MapID:          h.Hunt.MapFile,
+		Character:      ps.Char,
+		XPNextLevel:    db.XPForLevel(ps.Char.Level + 1),
+		Entities:       entities,
+		Loot:           h.Loot,
+		Effects:        ps.PendingEffects,
+		Missiles:       ps.PendingMissiles,
+		FloatingTexts:  ps.PendingTexts,
+		ScreenMessages: ps.PendingScreen,
+		ChatBubbles:    ps.PendingChats,
+		Logs:           ps.PendingLogs,
+		SessionKills:   ps.SessionKills,
+		SessionXP:      ps.SessionXP,
+		SessionGold:    ps.SessionGold,
+		TargetID:       ps.TargetID,
 	}
 	ps.PendingEffects = nil
+	ps.PendingMissiles = nil
 	ps.PendingTexts = nil
+	ps.PendingScreen = nil
+	ps.PendingChats = nil
 	ps.PendingLogs = nil
 
 	_ = ps.Sender.SendJSON(pkt)
@@ -1129,15 +1499,208 @@ func (h *HuntInstance) playerArmor(c *db.Character) int {
 }
 
 func dirFromDelta(dx, dy int) string {
+	// Official Tibia/OTClient rule: diagonal movement faces horizontal axis (west/east)
 	switch {
-	case dy < 0:
-		return "north"
-	case dy > 0:
-		return "south"
+	case dx < 0:
+		return "west"
 	case dx > 0:
 		return "east"
+	case dy < 0:
+		return "north"
 	default:
-		return "west"
+		return "south"
+	}
+}
+
+func outfitIDOrDefault(id uint32) uint32 {
+	if id == 0 {
+		return 128
+	}
+	return id
+}
+
+func (m *Manager) SayChat(ps *PlayerSession, text string) {
+	if len(text) == 0 {
+		return
+	}
+	if len(text) > 160 {
+		text = text[:160]
+	}
+	ps.mu.Lock()
+	bubble := ChatBubble{
+		EntityID: fmt.Sprintf("p-%d", ps.Char.ID),
+		Name:     ps.Char.Name,
+		Text:     text,
+		X:        ps.Pos.X,
+		Y:        ps.Pos.Y,
+	}
+	isHub := ps.Instance == nil
+	if !isHub {
+		ps.PendingChats = append(ps.PendingChats, bubble)
+		ps.mu.Unlock()
+		return
+	}
+	ps.mu.Unlock()
+
+	m.mu.RLock()
+	for _, p := range m.hubPlayers {
+		p.mu.Lock()
+		p.PendingChats = append(p.PendingChats, bubble)
+		p.mu.Unlock()
+	}
+	m.mu.RUnlock()
+	m.broadcastHubState()
+}
+
+func (m *Manager) SetTarget(ps *PlayerSession, targetID string) {
+	ps.mu.Lock()
+	if ps.TargetID == targetID {
+		ps.TargetID = ""
+	} else {
+		ps.TargetID = targetID
+	}
+	ps.mu.Unlock()
+}
+
+func (m *Manager) CastHotkey(ps *PlayerSession, actionType, actionID string) {
+	ps.mu.Lock()
+	isHub := ps.Instance == nil
+	inst := ps.Instance
+	switch actionType {
+	case "potion":
+		itemID, _ := strconv.Atoi(actionID)
+		def, ok := m.DP.Items[itemID]
+		if !ok {
+			ps.mu.Unlock()
+			return
+		}
+		newBP, taken := removeStack(ps.Char.Backpack, itemID, 1)
+		if taken == 0 {
+			ps.PendingScreen = append(ps.PendingScreen, ScreenMessage{Kind: "warn", Text: "You do not have any " + def.Name + " left."})
+			ps.mu.Unlock()
+			if isHub {
+				m.broadcastHubState()
+			}
+			return
+		}
+		ps.Char.Backpack = newBP
+		if def.HealHP > 0 {
+			ps.Char.HP = minInt(ps.Char.MaxHP, ps.Char.HP+def.HealHP)
+			ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: ps.Pos.X, Y: ps.Pos.Y, EffectKey: "heal"})
+			ps.PendingTexts = append(ps.PendingTexts, FloatingText{X: ps.Pos.X, Y: ps.Pos.Y, Text: fmt.Sprintf("+%d", def.HealHP), Color: "#4ade80"})
+		}
+		if def.HealMP > 0 {
+			ps.Char.MP = minInt(ps.Char.MaxMP, ps.Char.MP+def.HealMP)
+			ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: ps.Pos.X, Y: ps.Pos.Y, EffectKey: "heal"})
+			ps.PendingTexts = append(ps.PendingTexts, FloatingText{X: ps.Pos.X, Y: ps.Pos.Y, Text: fmt.Sprintf("+%d MP", def.HealMP), Color: "#38bdf8"})
+		}
+		ps.PendingLogs = append(ps.PendingLogs, "You used "+def.Name+".")
+	case "spell":
+		sp, ok := m.DP.Spells[actionID]
+		if !ok {
+			ps.mu.Unlock()
+			return
+		}
+		if ps.Char.MP < sp.ManaCost {
+			ps.PendingScreen = append(ps.PendingScreen, ScreenMessage{Kind: "warn", Text: "Not enough mana."})
+			ps.mu.Unlock()
+			if isHub {
+				m.broadcastHubState()
+			}
+			return
+		}
+		ps.Char.MP -= sp.ManaCost
+		ps.PendingChats = append(ps.PendingChats, ChatBubble{
+			EntityID: fmt.Sprintf("p-%d", ps.Char.ID),
+			Name:     ps.Char.Name,
+			Text:     sp.Words,
+			X:        ps.Pos.X,
+			Y:        ps.Pos.Y,
+		})
+		if sp.Type == "heal" {
+			healAmt := (sp.MinValue + sp.MaxValue) / 2
+			ps.Char.HP = minInt(ps.Char.MaxHP, ps.Char.HP+healAmt)
+			ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: ps.Pos.X, Y: ps.Pos.Y, EffectKey: "heal"})
+			ps.PendingTexts = append(ps.PendingTexts, FloatingText{X: ps.Pos.X, Y: ps.Pos.Y, Text: fmt.Sprintf("+%d", healAmt), Color: "#4ade80"})
+		} else {
+			effKey := sp.EffectKey
+			if effKey == "" {
+				effKey = "exori"
+			}
+			ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: ps.Pos.X, Y: ps.Pos.Y, EffectKey: effKey})
+			if inst != nil {
+				for _, mon := range inst.Monsters {
+					if !mon.Alive {
+						continue
+					}
+					if world.Chebyshev(ps.Pos, mon.Pos) <= maxInt(1, sp.Radius) {
+						dmg := (sp.MinValue+sp.MaxValue)/2 + ps.Char.Level*2
+						mon.HP -= dmg
+						if sp.ID == "gfb" {
+							ps.PendingMissiles = append(ps.PendingMissiles, VisualMissile{
+								FromX: ps.Pos.X, FromY: ps.Pos.Y, ToX: mon.Pos.X, ToY: mon.Pos.Y, MissileID: 4,
+							})
+						}
+						ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: mon.Pos.X, Y: mon.Pos.Y, EffectKey: effKey})
+						ps.PendingTexts = append(ps.PendingTexts, FloatingText{X: mon.Pos.X, Y: mon.Pos.Y, Text: fmt.Sprintf("-%d", dmg), Color: "#facc15"})
+						if mon.HP <= 0 {
+							mon.Alive = false
+							mon.RespawnCounter = 32
+							ps.SessionKills++
+							ps.SessionXP += int64(mon.Def.Experience)
+							ps.Char.Experience += int64(mon.Def.Experience)
+							ps.Char.Gold += 15
+							ps.SessionGold += 15
+							ps.PendingScreen = append(ps.PendingScreen, ScreenMessage{
+								Kind: "loot",
+								Text: fmt.Sprintf("Loot of %s: 15 gold coins.", mon.Def.Name),
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	ps.mu.Unlock()
+	_ = m.Store.SaveCharacter(ps.Char)
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+func (m *Manager) UnequipSlot(ps *PlayerSession, slot string) {
+	ps.mu.Lock()
+	prevID := ps.Char.Equipment[slot]
+	if prevID <= 0 {
+		ps.mu.Unlock()
+		return
+	}
+	delete(ps.Char.Equipment, slot)
+	ps.Char.Backpack = addStack(ps.Char.Backpack, prevID, 1)
+	if def, ok := m.DP.Items[prevID]; ok {
+		ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Unequipped %s.", def.Name))
+	}
+	isHub := ps.Instance == nil
+	ps.mu.Unlock()
+	_ = m.Store.SaveCharacter(ps.Char)
+	if isHub {
+		m.broadcastHubState()
+	}
+}
+
+func (m *Manager) SetOutfit(ps *PlayerSession, outfit db.OutfitSpec) {
+	if outfit.ID == 0 {
+		outfit.ID = 128
+	}
+	ps.mu.Lock()
+	ps.Char.Outfit = outfit
+	ps.PendingEffects = append(ps.PendingEffects, VisualEffect{X: ps.Pos.X, Y: ps.Pos.Y, EffectKey: "poff"})
+	ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Outfit updated (#%d).", outfit.ID))
+	isHub := ps.Instance == nil
+	ps.mu.Unlock()
+	_ = m.Store.SaveCharacter(ps.Char)
+	if isHub {
+		m.broadcastHubState()
 	}
 }
 

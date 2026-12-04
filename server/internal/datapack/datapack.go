@@ -89,6 +89,24 @@ type MapFile struct {
 	Floors   map[string][][][]uint32 `json:"floors,omitempty"` // Multi-floor OTBM Client IDs keyed by z ("4".."10")
 }
 
+type CanaryInteractions struct {
+	Doors         map[uint32]uint32
+	LockedDoors   map[uint32]bool
+	Windows       map[uint32]uint32
+	UseTransforms map[uint32]uint32
+	RotateTo      map[uint32]uint32
+	LaddersUp     map[uint32]bool
+	SewersDown    map[uint32]bool
+	RopeSpots     map[uint32]bool
+	Depots        map[uint32]bool
+}
+
+type CanaryItemMeta struct {
+	Name    string `json:"n"`
+	Article string `json:"a,omitempty"`
+	Desc    string `json:"d,omitempty"`
+}
+
 type Datapack struct {
 	Items        map[int]ItemDef
 	Monsters     map[string]MonsterDef
@@ -99,6 +117,8 @@ type Datapack struct {
 	BlockingIDs  map[uint32]bool
 	GroundIDs    map[uint32]bool
 	FloorChanges map[uint32]string
+	Interactions CanaryInteractions
+	ItemMeta     map[uint32]CanaryItemMeta
 	OTBMPath     string
 }
 
@@ -172,6 +192,64 @@ func Load(dir string) (*Datapack, error) {
 	var fcRaw map[uint32]string
 	if err := readJSON(filepath.Join(dir, "floorchanges.json"), &fcRaw); err == nil {
 		dp.FloorChanges = fcRaw
+	}
+
+	// Load official Canary doors, windows, ladders, rope spots, rotateTo & transformOnUse tables
+	dp.Interactions = CanaryInteractions{
+		Doors:         make(map[uint32]uint32),
+		LockedDoors:   make(map[uint32]bool),
+		Windows:       make(map[uint32]uint32),
+		UseTransforms: make(map[uint32]uint32),
+		RotateTo:      make(map[uint32]uint32),
+		LaddersUp:     make(map[uint32]bool),
+		SewersDown:    make(map[uint32]bool),
+		RopeSpots:     make(map[uint32]bool),
+		Depots:        make(map[uint32]bool),
+	}
+	dp.ItemMeta = make(map[uint32]CanaryItemMeta)
+	var interRaw struct {
+		Doors         map[uint32]uint32 `json:"doors"`
+		LockedDoors   map[uint32]bool   `json:"lockedDoors"`
+		Windows       map[uint32]uint32 `json:"windows"`
+		UseTransforms map[uint32]uint32 `json:"useTransforms"`
+		RotateTo      map[uint32]uint32 `json:"rotateTo"`
+		LaddersUp     []uint32          `json:"laddersUp"`
+		SewersDown    []uint32          `json:"sewersDown"`
+		RopeSpots     []uint32          `json:"ropeSpots"`
+		Depots        []uint32          `json:"depots"`
+	}
+	if err := readJSON(filepath.Join(dir, "canary_interactions.json"), &interRaw); err == nil {
+		if interRaw.Doors != nil {
+			dp.Interactions.Doors = interRaw.Doors
+		}
+		if interRaw.LockedDoors != nil {
+			dp.Interactions.LockedDoors = interRaw.LockedDoors
+		}
+		if interRaw.Windows != nil {
+			dp.Interactions.Windows = interRaw.Windows
+		}
+		if interRaw.UseTransforms != nil {
+			dp.Interactions.UseTransforms = interRaw.UseTransforms
+		}
+		if interRaw.RotateTo != nil {
+			dp.Interactions.RotateTo = interRaw.RotateTo
+		}
+		for _, id := range interRaw.LaddersUp {
+			dp.Interactions.LaddersUp[id] = true
+		}
+		for _, id := range interRaw.SewersDown {
+			dp.Interactions.SewersDown[id] = true
+		}
+		for _, id := range interRaw.RopeSpots {
+			dp.Interactions.RopeSpots[id] = true
+		}
+		for _, id := range interRaw.Depots {
+			dp.Interactions.Depots[id] = true
+		}
+	}
+	var metaRaw map[uint32]CanaryItemMeta
+	if err := readJSON(filepath.Join(dir, "canary_items_meta.json"), &metaRaw); err == nil {
+		dp.ItemMeta = metaRaw
 	}
 
 	// Load blocking & ground flags from Tibia 14 appearances-index.json if available

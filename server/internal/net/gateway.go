@@ -136,15 +136,21 @@ func (c *wsClient) SendJSON(v any) error {
 }
 
 type clientMessage struct {
-	Type   string       `json:"type"`
-	DX     int          `json:"dx,omitempty"`
-	DY     int          `json:"dy,omitempty"`
-	X      int          `json:"x,omitempty"`
-	Y      int          `json:"y,omitempty"`
-	HuntID string       `json:"huntId,omitempty"`
-	ItemID int          `json:"itemId,omitempty"`
-	Count  int          `json:"count,omitempty"`
-	Rules  db.IdleRules `json:"rules,omitempty"`
+	Type       string         `json:"type"`
+	DX         int            `json:"dx,omitempty"`
+	DY         int            `json:"dy,omitempty"`
+	X          int            `json:"x,omitempty"`
+	Y          int            `json:"y,omitempty"`
+	HuntID     string         `json:"huntId,omitempty"`
+	ItemID     int            `json:"itemId,omitempty"`
+	Count      int            `json:"count,omitempty"`
+	Slot       string         `json:"slot,omitempty"`
+	Text       string         `json:"text,omitempty"`
+	TargetID   string         `json:"targetId,omitempty"`
+	ActionType string         `json:"actionType,omitempty"`
+	ActionID   string         `json:"actionId,omitempty"`
+	Outfit     *db.OutfitSpec `json:"outfit,omitempty"`
+	Rules      db.IdleRules   `json:"rules,omitempty"`
 }
 
 func (g *Gateway) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -189,10 +195,36 @@ func (g *Gateway) handleWS(w http.ResponseWriter, r *http.Request) {
 		switch msg.Type {
 		case "move":
 			g.Mgr.MovePlayerManual(ps, msg.DX, msg.DY)
+		case "turn":
+			g.Mgr.TurnPlayer(ps, msg.DX, msg.DY)
 		case "move_to":
 			g.Mgr.MovePlayerToward(ps, msg.X, msg.Y)
 		case "use_tile":
 			g.Mgr.UseTile(ps, msg.X, msg.Y)
+		case "look_tile":
+			g.Mgr.LookTile(ps, msg.X, msg.Y)
+		case "rotate_tile":
+			g.Mgr.RotateTile(ps, msg.X, msg.Y)
+		case "depot_deposit":
+			g.Mgr.DepotDeposit(ps, msg.ItemID, msg.Count)
+		case "depot_withdraw":
+			g.Mgr.DepotWithdraw(ps, msg.ItemID, msg.Count)
+		case "depot_deposit_all":
+			g.Mgr.DepotDepositAll(ps)
+		case "say":
+			g.Mgr.SayChat(ps, msg.Text)
+		case "set_target":
+			g.Mgr.SetTarget(ps, msg.TargetID)
+		case "cast_hotkey":
+			g.Mgr.CastHotkey(ps, msg.ActionType, msg.ActionID)
+		case "unequip_slot":
+			g.Mgr.UnequipSlot(ps, msg.Slot)
+		case "set_outfit":
+			if msg.Outfit != nil {
+				g.Mgr.SetOutfit(ps, *msg.Outfit)
+			}
+		case "respawn":
+			g.Mgr.EnterHub(ps)
 		case "enter_hunt":
 			if err := g.Mgr.EnterHunt(ps, msg.HuntID); err != nil {
 				_ = client.SendJSON(map[string]any{"type": "error", "message": err.Error()})

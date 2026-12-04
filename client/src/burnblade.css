@@ -1,0 +1,995 @@
+/* Burnblade Dark-Fantasy ARPG HUD — Real Sliced PNG Artwork (scoped under .bb-*) */
+
+.bb-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  font-family: "Segoe UI", Tahoma, Verdana, sans-serif;
+  color: #e7dfd3;
+  user-select: none;
+}
+
+.bb-hud * {
+  box-sizing: border-box;
+}
+
+/* ── 1. Real Burnblade Top Game Bar (tgb_frame.png 1134x85 -> 760x57) ── */
+.bb-topbar {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 760px;
+  max-width: calc(100vw - 180px);
+  height: 57px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 30px 6px 28px;
+  background: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_frame.png") center top / 100% 100% no-repeat;
+  pointer-events: auto;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.85));
+}
+
+.bb-top-left,
+.bb-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bb-avatar-box {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  background: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_avatar_frame.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 12px;
+  color: #fde68a;
+  text-shadow: 0 1px 3px #000;
+  flex-shrink: 0;
+}
+
+.bb-stat-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f3d082;
+  text-shadow: 0 1px 2px #000;
+}
+
+.bb-stat-chip img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.bb-play-wrap {
+  position: relative;
+  width: 176px;
+  height: 56px;
+  margin-top: 6px;
+  background: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_button_play_bg.png") center top / 100% 82% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bb-play-btn {
+  width: 146px;
+  height: 52px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_button_play.png") center / 100% 100% no-repeat;
+  color: #fff7ed;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.95);
+  cursor: pointer;
+  padding-bottom: 4px;
+}
+
+.bb-play-btn:hover {
+  background-image: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_button_play-HOVER.png");
+}
+
+.bb-play-btn:active {
+  background-image: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_button_play-PUSHED.png");
+  padding-top: 2px;
+}
+
+.bb-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_menu_button.png") center / 100% 100% no-repeat;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.bb-icon-btn:hover {
+  background-image: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_menu_button-HOVER.png");
+}
+
+.bb-icon-btn:active,
+.bb-icon-btn.active {
+  background-image: url("/assets/burnblade-ui/Part_1/Top Game Bar/tgb_menu_button-PUSHED.png");
+  filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.65));
+}
+
+.bb-icon-btn img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+/* ── 1b. Real Burnblade Unitframe (Top-Left, aligned with Chat: uf_frame.png 362x177 -> 268x131) ── */
+.bb-unitframe {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  width: 268px;
+  height: 131px;
+  background: url("/assets/burnblade-ui/Part_1/Unitframes/uf_frame.png") center / 100% 100% no-repeat;
+  pointer-events: auto;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.88));
+}
+
+.bb-uf-avatar {
+  position: absolute;
+  left: 9.5%;
+  top: 18%;
+  width: 25.2%;
+  height: 51.5%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 30%, #4b382a, #17120e 78%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.bb-uf-avatar-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.bb-uf-runes {
+  position: absolute;
+  left: 6.2%;
+  top: 52.5%;
+  width: 20.5%;
+  height: 34%;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.bb-uf-bar {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 1px;
+}
+
+.bb-uf-bar.hp {
+  left: 36.2%;
+  top: 21.5%;
+  width: 57.4%;
+  height: 13.5%;
+}
+
+.bb-uf-bar.mp {
+  left: 37.5%;
+  top: 38.6%;
+  width: 55.6%;
+  height: 11.8%;
+}
+
+.bb-uf-bar-fill {
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.18s ease;
+}
+
+.bb-uf-bar.hp .bb-uf-bar-fill img {
+  width: 154px;
+  height: 18px;
+  display: block;
+}
+
+.bb-uf-bar.mp .bb-uf-bar-fill img {
+  width: 149px;
+  height: 16px;
+  display: block;
+}
+
+.bb-uf-bar-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  pointer-events: none;
+}
+
+.bb-uf-level {
+  position: absolute;
+  left: 30.8%;
+  top: 47.5%;
+  width: 17.2%;
+  height: 24.3%;
+  background: url("/assets/burnblade-ui/Part_1/Unitframes/uf_level_frame.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff7ed;
+  text-shadow: 0 1px 2px #000;
+}
+
+.bb-uf-name {
+  position: absolute;
+  left: 49%;
+  top: 54%;
+  font-size: 10px;
+  font-weight: 700;
+  color: #f3d082;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+
+/* ── 2. Real Burnblade Round Minimap (mp2_frame.png 207x207 + mp2_map_overlay.png 174x175) ── */
+.bb-minimap-wrap {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  width: 156px;
+  height: 156px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.85));
+}
+
+.bb-minimap-canvas-mask {
+  width: 130px;
+  height: 130px;
+  border-radius: 50%;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+
+.bb-minimap-overlay {
+  position: absolute;
+  width: 131px;
+  height: 131px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.bb-minimap-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.bb-minimap-controls {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  z-index: 4;
+}
+
+.bb-mini-pill-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_3/Minimap/mp1_button.png") center / 100% 100% no-repeat;
+  color: #f3e5d0;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  text-shadow: 0 1px 2px #000;
+}
+
+.bb-mini-pill-btn:hover {
+  background-image: url("/assets/burnblade-ui/Part_3/Minimap/mp1_button-HOVER.png");
+  color: #fde047;
+}
+
+.bb-mini-pill-btn:active {
+  background-image: url("/assets/burnblade-ui/Part_3/Minimap/mp1_button-PUSH.png");
+}
+
+/* ── Compact Battle Card ── */
+.bb-battle-card {
+  position: fixed;
+  top: 186px;
+  right: 12px;
+  width: 174px;
+  background: url("/assets/burnblade-ui/Part_9/Chat/chat_bg.png") center / 100% 100% no-repeat;
+  border: 1px solid #594633;
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.8);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+/* ── 3. Real Burnblade Action Bar 2 (ab2_bonus_frame + Split Globe + ab2_main_frame + ab2_xp) ── */
+.bb-actionbar-wrap {
+  position: fixed;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 660px;
+  max-width: calc(100vw - 20px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.9));
+}
+
+.bb-ab2-top {
+  position: relative;
+  width: 400px;
+  height: 98px;
+  margin-bottom: -24px;
+  background: url("/assets/burnblade-ui/Part_3/Action Bar 2/ab2_bonus_frame.png") center bottom / 100% 100% no-repeat;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.bb-ab2-bar-red {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+  width: 162px;
+  height: 12px;
+  overflow: hidden;
+}
+
+.bb-ab2-bar-red img {
+  width: 162px;
+  height: 12px;
+  display: block;
+}
+
+.bb-ab2-bar-blue {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  width: 162px;
+  height: 12px;
+  overflow: hidden;
+}
+
+.bb-ab2-bar-blue img {
+  width: 162px;
+  height: 12px;
+  display: block;
+}
+
+.bb-ab2-globe {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  transform: translateX(-50%);
+  width: 88px;
+  height: 88px;
+}
+
+.bb-ab2-globe-half {
+  position: absolute;
+  bottom: 2px;
+  width: 43px;
+  overflow: hidden;
+  transition: height 0.2s ease;
+}
+
+.bb-ab2-globe-half.hp {
+  left: 1px;
+}
+
+.bb-ab2-globe-half.mp {
+  right: 1px;
+}
+
+.bb-ab2-globe-half img {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 43px;
+  height: 84px;
+}
+
+.bb-ab2-globe-overlay,
+.bb-ab2-globe-border {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.bb-ab2-globe-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  font-size: 9px;
+  font-weight: 800;
+  text-shadow: 0 1px 3px #000, 0 0 4px #000;
+  pointer-events: none;
+}
+
+.bb-ab2-pot-left,
+.bb-ab2-pot-right {
+  position: absolute;
+  bottom: 24px;
+  width: 52px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.bb-ab2-pot-left {
+  left: 98px;
+  background: url("/assets/burnblade-ui/Part_3/Action Bar 2/ab2_potion_frame_left.png") center / 100% 100% no-repeat;
+}
+
+.bb-ab2-pot-right {
+  right: 98px;
+  background: url("/assets/burnblade-ui/Part_3/Action Bar 2/ab2_potion_frame_right.png") center / 100% 100% no-repeat;
+}
+
+.bb-ab2-pot-left img,
+.bb-ab2-pot-right img {
+  height: 30px;
+  object-fit: contain;
+}
+
+.bb-ab2-main {
+  position: relative;
+  width: 620px;
+  height: 75px;
+  background: url("/assets/burnblade-ui/Part_3/Action Bar 2/ab2_main_frame.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 30px 4px 30px;
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.bb-hotkey-slot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #5c4835;
+  border-radius: 4px;
+  background: radial-gradient(circle at 50% 40%, #261e18, #0e0b09);
+  box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.08s ease;
+}
+
+.bb-hotkey-slot:hover {
+  border-color: #f59e0b;
+  transform: translateY(-1px);
+}
+
+.bb-hotkey-slot.cd {
+  opacity: 0.45;
+  filter: grayscale(0.7);
+}
+
+.bb-hotkey-slot img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.bb-hotkey-key {
+  position: absolute;
+  top: -5px;
+  left: -4px;
+  width: 19px;
+  height: 19px;
+  background: url("/assets/burnblade-ui/Part_3/Action Bar 2/ab2_shurtcut_frame.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 7px;
+  font-weight: 800;
+  color: #f3e5d0;
+  text-shadow: 0 1px 1px #000;
+}
+
+.bb-hotkey-label {
+  font-size: 8px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.bb-xp-frame {
+  position: relative;
+  width: 650px;
+  height: 17px;
+  margin-top: -3px;
+  background: url("/assets/burnblade-ui/Part_3/Action Bar 2/ab2_xp_empty_frame.png") center / 100% 100% no-repeat;
+  pointer-events: auto;
+  z-index: 4;
+}
+
+.bb-xp-fill-clip {
+  position: absolute;
+  top: 4px;
+  left: 7px;
+  height: 9px;
+  overflow: hidden;
+  transition: width 0.25s ease;
+}
+
+.bb-xp-fill-clip img {
+  width: 636px;
+  height: 9px;
+  display: block;
+}
+
+/* ── 4. Real Burnblade Chat Panel (Part_9/Chat/) ── */
+.bb-chat-panel {
+  position: fixed;
+  bottom: 10px;
+  left: 12px;
+  width: 318px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.85));
+}
+
+.bb-chat-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding-left: 4px;
+}
+
+.bb-chat-tab {
+  width: 72px;
+  height: 26px;
+  background: url("/assets/burnblade-ui/Part_9/Chat/chat_tabs_btn.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #b4a38d;
+  cursor: pointer;
+  text-shadow: 0 1px 2px #000;
+}
+
+.bb-chat-tab:hover,
+.bb-chat-tab.active {
+  background-image: url("/assets/burnblade-ui/Part_9/Chat/chat_tabs_btn-HOVER.png");
+  color: #fde68a;
+}
+
+.bb-chat-body-wrap {
+  background: url("/assets/burnblade-ui/Part_9/Chat/chat_bg.png") center / 100% 100% no-repeat;
+  border-top: 4px solid transparent;
+  border-image: url("/assets/burnblade-ui/Part_9/Chat/chat_top_border.png") 4 repeat;
+}
+
+.bb-chat-log {
+  height: 96px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.bb-chat-input-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px 4px 4px;
+}
+
+.bb-input {
+  flex: 1;
+  height: 26px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_9/Chat/chat_text_input.png") center / 100% 100% no-repeat;
+  color: #f4ece1;
+  font-size: 10px;
+  padding: 0 10px;
+  outline: none;
+}
+
+.bb-send-btn {
+  width: 40px;
+  height: 26px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_9/Chat/chat_send_btn.png") center / 100% 100% no-repeat;
+  color: #fde68a;
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.bb-send-btn:hover {
+  background-image: url("/assets/burnblade-ui/Part_9/Chat/chat_send_btn-HOVER.png");
+}
+
+.bb-send-btn:active {
+  background-image: url("/assets/burnblade-ui/Part_9/Chat/chat_send_btn-PUSH.png");
+}
+
+/* ── 5. Real Burnblade Window & Character Drawer (- Window & Containers + Part_7) ── */
+.bb-drawer {
+  position: fixed;
+  top: 62px;
+  right: 14px;
+  width: 368px;
+  max-height: calc(100vh - 135px);
+  background: url("/assets/burnblade-ui/- Window & Containers/c_full_header.png") center top / 100% 100% no-repeat;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  z-index: 50;
+  filter: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.9));
+  animation: bbSlideIn 0.14s ease-out;
+}
+
+@keyframes bbSlideIn {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.bb-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 8px 18px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3d082;
+  text-shadow: 0 1px 3px #000;
+}
+
+.bb-close-x {
+  width: 26px;
+  height: 24px;
+  border: none;
+  background: url("/assets/burnblade-ui/- Window & Containers/c_header_close.png") center / 100% 100% no-repeat;
+  cursor: pointer;
+}
+
+.bb-close-x:hover {
+  background-image: url("/assets/burnblade-ui/- Window & Containers/c_header_close-HOVER.png");
+}
+
+.bb-close-x:active {
+  background-image: url("/assets/burnblade-ui/- Window & Containers/c_header_close-PUSH.png");
+}
+
+.bb-drawer-body {
+  padding: 8px 16px 18px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bb-paperdoll {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px 1fr 52px;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  background: url("/assets/burnblade-ui/Part_7/Character Window/cw_character_bg.png") center / cover no-repeat;
+  border: 1px solid #4e3d2d;
+  border-radius: 4px;
+}
+
+.bb-paperdoll-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+}
+
+.bb-paperdoll-silhouette {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 170px;
+}
+
+.bb-paperdoll-silhouette img {
+  max-height: 162px;
+  opacity: 0.45;
+  filter: drop-shadow(0 4px 10px #000);
+}
+
+.bb-slot {
+  width: 44px;
+  height: 44px;
+  background: url("/assets/burnblade-ui/Part_7/Character Window/cw_item_slot.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+}
+
+.bb-slot.equipped::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  background: url("/assets/burnblade-ui/Part_7/Character Window/cw_item_border_blue.png") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+.bb-slot:hover {
+  filter: brightness(1.18);
+}
+
+.bb-sep {
+  width: 100%;
+  height: 8px;
+  background: url("/assets/burnblade-ui/Part_7/Character Window/cw_stats_seperator.png") center / 100% 100% no-repeat;
+}
+
+.bb-btn {
+  padding: 4px 10px;
+  border: 1px solid #634f3b;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #3a2f26 0%, #1e1813 100%);
+  color: #e7dfd3;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  text-shadow: 0 1px 1px #000;
+}
+
+.bb-btn:hover {
+  border-color: #e2a856;
+  filter: brightness(1.12);
+}
+
+.bb-btn.primary {
+  border-color: #f59e0b;
+  background: linear-gradient(180deg, #c2511a 0%, #7c2d12 100%);
+  color: #fff7ed;
+}
+
+.bb-btn.green {
+  border-color: #4ade80;
+  background: linear-gradient(180deg, #276749 0%, #17402c 100%);
+  color: #dcfce7;
+}
+
+/* ── 6. Real Burnblade Loading Bar (Part_2/Loading Bar/) ── */
+.bb-loading-frame {
+  position: relative;
+  width: 480px;
+  max-width: 90vw;
+  height: 30px;
+  background: url("/assets/burnblade-ui/Part_2/Loading Bar/lb_frame.png") center / 100% 100% no-repeat;
+}
+
+.bb-loading-fill {
+  position: absolute;
+  top: 8px;
+  left: 11px;
+  height: 13px;
+  overflow: hidden;
+  transition: width 0.15s ease;
+}
+
+.bb-loading-fill img {
+  width: 458px;
+  height: 13px;
+  display: block;
+}
+
+/* ── 7. Real Burnblade Login & Notification Windows (Part_9/Login & Notification Window) ── */
+.bb-login-box {
+  width: 382px;
+  min-height: 330px;
+  padding: 26px 46px 24px 46px;
+  background: url("/assets/burnblade-ui/Part_9/Login/login_container.png") center / 100% 100% no-repeat;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.92));
+}
+
+.bb-login-input {
+  width: 100%;
+  height: 40px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_9/Login/login_text_input.png") center / 100% 100% no-repeat;
+  color: #f5efe6;
+  font-size: 13px;
+  padding: 0 14px;
+  outline: none;
+}
+
+.bb-login-btn-wrap {
+  width: 240px;
+  height: 76px;
+  margin: 4px auto 0 auto;
+  background: url("/assets/burnblade-ui/Part_9/Login/login_btn_bg.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bb-login-btn {
+  width: 174px;
+  height: 64px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_9/Login/login_big_btn.png") center / 100% 100% no-repeat;
+  color: #fff7ed;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  text-shadow: 0 2px 4px #000;
+  cursor: pointer;
+}
+
+.bb-login-btn:hover {
+  background-image: url("/assets/burnblade-ui/Part_9/Login/login_big_btn-HOVER.png");
+}
+
+.bb-login-btn:active {
+  background-image: url("/assets/burnblade-ui/Part_9/Login/login_big_btn-PUSH.png");
+}
+
+.bb-notif-box {
+  position: relative;
+  width: 410px;
+  min-height: 185px;
+  padding: 20px 26px 20px 104px;
+  background: url("/assets/burnblade-ui/Part_9/Notification Window/notification_container.png") center / 100% 100% no-repeat;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.92));
+}
+
+.bb-notif-icon {
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 96px;
+  height: 120px;
+  background: url("/assets/burnblade-ui/Part_9/Notification Window/notification_icon_frame.png") center / 100% 100% no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bb-notif-icon img {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+}
+
+/* ── 8. Real Burnblade Target Unitframe (Part_1/Unitframes/uf3_frame.png) ── */
+.bb-target-frame {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 248px;
+  height: 46px;
+  background: url("/assets/burnblade-ui/Part_1/Unitframes/uf3_frame.png") center / 100% 100% no-repeat;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 20px 6px 20px;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.85));
+}
+
+.bb-target-bar-clip {
+  position: relative;
+  width: 100%;
+  height: 11px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.bb-target-bar-fill {
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.16s ease;
+}
+
+.bb-target-bar-fill img {
+  width: 208px;
+  height: 11px;
+  display: block;
+}
+
+/* ── 9. Real Burnblade Dark-Fantasy Item Tooltip (Part_5/tooltip_frame_bg.png) ── */
+.bb-tooltip {
+  position: fixed;
+  z-index: 200;
+  min-width: 185px;
+  max-width: 240px;
+  padding: 12px 14px;
+  background: url("/assets/burnblade-ui/Part_5/tooltip_frame_bg.png") center / 100% 100% no-repeat;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.92));
+  font-size: 10px;
+  line-height: 1.45;
+  color: #e7dfd3;
+}
+
+/* ── 10. Real Burnblade Checkbox (Part_4/Form Elements/checkbox_*.png) ── */
+.bb-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: url("/assets/burnblade-ui/Part_4/Form Elements/checkbox_empty.png") center / 100% 100% no-repeat;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bb-checkbox:checked {
+  background-image: url("/assets/burnblade-ui/Part_4/Form Elements/checkbox_selected.png");
+}

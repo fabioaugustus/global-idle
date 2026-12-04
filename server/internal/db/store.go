@@ -59,6 +59,24 @@ type ItemStack struct {
 	Count  int `json:"count"`
 }
 
+type OutfitSpec struct {
+	ID   uint32 `json:"id"`
+	Head string `json:"head"`
+	Body string `json:"body"`
+	Legs string `json:"legs"`
+	Feet string `json:"feet"`
+}
+
+func DefaultOutfit() OutfitSpec {
+	return OutfitSpec{
+		ID:   128,
+		Head: "#d7af78",
+		Body: "#345ca8",
+		Legs: "#4e4840",
+		Feet: "#382a20",
+	}
+}
+
 type Character struct {
 	ID         int64          `json:"id"`
 	AccountID  int64          `json:"accountId"`
@@ -74,6 +92,8 @@ type Character struct {
 	ActiveHunt string         `json:"activeHunt"` // "" = Hub, or hunt ID
 	Equipment  map[string]int `json:"equipment"`  // slot -> itemID
 	Backpack   []ItemStack    `json:"backpack"`
+	Depot      []ItemStack    `json:"depot"`
+	Outfit     OutfitSpec     `json:"outfit"`
 	IdleRules  IdleRules      `json:"idleRules"`
 	LastSeenAt int64          `json:"lastSeenAt"`
 }
@@ -195,6 +215,7 @@ func Open(path string) (*Store, error) {
 		active_hunt TEXT NOT NULL,
 		equipment_json TEXT NOT NULL,
 		backpack_json TEXT NOT NULL,
+		depot_json TEXT NOT NULL DEFAULT '[]',
 		idle_rules_json TEXT NOT NULL,
 		last_seen_at INTEGER NOT NULL,
 		FOREIGN KEY(account_id) REFERENCES accounts(id)
@@ -203,6 +224,9 @@ func Open(path string) (*Store, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	// Backfill depot_json & outfit_json columns for existing databases
+	_, _ = sqlDB.Exec(`ALTER TABLE characters ADD COLUMN depot_json TEXT NOT NULL DEFAULT '[]'`)
+	_, _ = sqlDB.Exec(`ALTER TABLE characters ADD COLUMN outfit_json TEXT NOT NULL DEFAULT ''`)
 	return &Store{db: sqlDB}, nil
 }
 
@@ -294,22 +318,32 @@ func (s *Store) Authenticate(username, password string) (*Character, error) {
 
 func (s *Store) GetCharacterByAccount(accountID int64) (*Character, error) {
 	var c Character
-	var eqJSON, bpJSON, rulesJSON string
+	var eqJSON, bpJSON, depotJSON, outfitJSON, rulesJSON string
 	err := s.db.QueryRow(`
-		SELECT id, account_id, name, vocation, level, experience, hp, max_hp, mp, max_mp, gold, active_hunt, equipment_json, backpack_json, idle_rules_json, last_seen_at
+		SELECT id, account_id, name, vocation, level, experience, hp, max_hp, mp, max_mp, gold, active_hunt, equipment_json, backpack_json, depot_json, outfit_json, idle_rules_json, last_seen_at
 		FROM characters WHERE account_id = ?`, accountID).Scan(
 		&c.ID, &c.AccountID, &c.Name, &c.Vocation, &c.Level, &c.Experience,
 		&c.HP, &c.MaxHP, &c.MP, &c.MaxMP, &c.Gold, &c.ActiveHunt,
-		&eqJSON, &bpJSON, &rulesJSON, &c.LastSeenAt,
+		&eqJSON, &bpJSON, &depotJSON, &outfitJSON, &rulesJSON, &c.LastSeenAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(eqJSON), &c.Equipment)
 	_ = json.Unmarshal([]byte(bpJSON), &c.Backpack)
+	_ = json.Unmarshal([]byte(depotJSON), &c.Depot)
+	if outfitJSON != "" {
+		_ = json.Unmarshal([]byte(outfitJSON), &c.Outfit)
+	}
+	if c.Outfit.ID == 0 {
+		c.Outfit = DefaultOutfit()
+	}
 	_ = json.Unmarshal([]byte(rulesJSON), &c.IdleRules)
 	if c.Equipment == nil {
 		c.Equipment = make(map[string]int)
+	}
+	if c.Depot == nil {
+		c.Depot = []ItemStack{}
 	}
 	if len(c.IdleRules.Presets) == 0 {
 		def := DefaultIdleRules()
@@ -325,14 +359,16 @@ func (s *Store) SaveCharacter(c *Character) error {
 	c.LastSeenAt = time.Now().Unix()
 	eqBytes, _ := json.Marshal(c.Equipment)
 	bpBytes, _ := json.Marshal(c.Backpack)
+	depotBytes, _ := json.Marshal(c.Depot)
+	outfitBytes, _ := json.Marshal(c.Outfit)
 	rulesBytes, _ := json.Marshal(c.IdleRules)
 	_, err := s.db.Exec(`
 		UPDATE characters
 		SET level = ?, experience = ?, hp = ?, max_hp = ?, mp = ?, max_mp = ?, gold = ?,
-		    active_hunt = ?, equipment_json = ?, backpack_json = ?, idle_rules_json = ?, last_seen_at = ?
+		    active_hunt = ?, equipment_json = ?, backpack_json = ?, depot_json = ?, outfit_json = ?, idle_rules_json = ?, last_seen_at = ?
 		WHERE id = ?`,
 		c.Level, c.Experience, c.HP, c.MaxHP, c.MP, c.MaxMP, c.Gold,
-		c.ActiveHunt, string(eqBytes), string(bpBytes), string(rulesBytes), c.LastSeenAt, c.ID,
+		c.ActiveHunt, string(eqBytes), string(bpBytes), string(depotBytes), string(outfitBytes), string(rulesBytes), c.LastSeenAt, c.ID,
 	)
 	return err
 }
