@@ -55,6 +55,8 @@ export interface Datapack {
   spells: Record<string, SpellDef>;
   hunts: HuntDef[];
   maps: Record<string, MapFile>;
+  npcs?: NpcDef[];
+  shops?: Record<string, ShopDef>;
 }
 
 export interface HealRule {
@@ -110,6 +112,40 @@ export interface OutfitSpec {
   feet: string;
 }
 
+export interface SkillProgress {
+  level: number;
+  percent: number;
+}
+
+export interface Skills {
+  fist: SkillProgress;
+  club: SkillProgress;
+  sword: SkillProgress;
+  axe: SkillProgress;
+  distance: SkillProgress;
+  shielding: SkillProgress;
+  fishing: SkillProgress;
+  magic: SkillProgress;
+}
+
+export interface NpcDef {
+  id: string;
+  name: string;
+  outfitId: number;
+  x: number;
+  y: number;
+  z: number;
+  shopId?: string;
+  greeting?: string;
+}
+
+export interface ShopDef {
+  id: string;
+  name: string;
+  buy: number[];
+  sell: number[];
+}
+
 export interface ActionSlot {
   key: string; // "F1" .. "F12"
   kind: "empty" | "spell" | "item" | "text";
@@ -142,12 +178,13 @@ export interface Character {
   backpack: ItemStack[];
   depot?: ItemStack[];
   outfit?: OutfitSpec;
+  skills?: Skills;
   idleRules: IdleRules;
 }
 
 export interface EntityState {
   id: string;
-  kind: "player" | "monster";
+  kind: "player" | "monster" | "npc";
   name: string;
   spriteKey: string;
   outfitId?: number;

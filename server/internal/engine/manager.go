@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -120,6 +121,8 @@ type PlayerSession struct {
 	PendingChats    []ChatBubble
 	PendingLogs     []string
 	Instance         *HuntInstance
+	OpenShopID       string
+	OpenNPCID        string
 	mu               sync.Mutex
 }
 
@@ -134,6 +137,12 @@ type MonsterEntity struct {
 	RespawnCounter int
 	MoveCooldown   int
 	AttackCooldown int
+}
+
+type NpcEntity struct {
+	Def datapack.NpcDef
+	Pos world.Pos
+	Dir string
 }
 
 type HuntInstance struct {
@@ -160,6 +169,7 @@ type Manager struct {
 	mu         sync.RWMutex
 	hubPlayers map[int64]*PlayerSession
 	allPlayers map[int64]*PlayerSession
+	NPCs       []*NpcEntity
 	hubStop    chan struct{}
 }
 
@@ -204,6 +214,17 @@ func NewManager(dp *datapack.Datapack, store *db.Store, tickInterval time.Durati
 		hubPlayers:   make(map[int64]*PlayerSession),
 		allPlayers:   make(map[int64]*PlayerSession),
 		hubStop:      make(chan struct{}),
+	}
+	for _, def := range dp.NPCs {
+		z := def.Z
+		if z == 0 {
+			z = 7
+		}
+		m.NPCs = append(m.NPCs, &NpcEntity{
+			Def: def,
+			Pos: world.Pos{X: def.X, Y: def.Y, Z: z},
+			Dir: "south",
+		})
 	}
 	go m.runHubLoop()
 	return m
@@ -290,6 +311,8 @@ func (m *Manager) EnterHub(ps *PlayerSession) {
 	ps.Char.ActiveHunt = ""
 	ps.Pos = hubSpawn
 	ps.TargetID = ""
+	ps.OpenShopID = ""
+	ps.OpenNPCID = ""
 	ps.Char.HP = ps.Char.MaxHP
 	ps.Char.MP = ps.Char.MaxMP
 	ps.PendingLogs = append(ps.PendingLogs, "You returned to Hub. HP and Mana restored.")
@@ -325,6 +348,8 @@ func (m *Manager) EnterHunt(ps *PlayerSession, huntID string) error {
 	ps.Char.ActiveHunt = hunt.ID
 	ps.Pos = world.Pos{X: hunt.EntryX, Y: hunt.EntryY}
 	ps.TargetID = ""
+	ps.OpenShopID = ""
+	ps.OpenNPCID = ""
 	ps.WaypointIdx = 0
 	ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Entered instanced hunt: %s.", hunt.Name))
 	ps.mu.Unlock()
@@ -381,7 +406,7 @@ func (m *Manager) MovePlayerManual(ps *PlayerSession, dx, dy int) {
 
 	next := world.Pos{X: ps.Pos.X + dx, Y: ps.Pos.Y + dy, Z: ps.Pos.Z}
 	ps.Dir = dirFromDelta(dx, dy)
-	if mt.IsWalkable(next) {
+	if mt.IsWalkable(next) && !(isHub && m.npcAt(next) != nil) {
 		ps.Pos = m.applyFloorChange(mt, ps, next)
 	}
 	ps.mu.Unlock()
@@ -419,7 +444,7 @@ func (m *Manager) MovePlayerToward(ps *PlayerSession, tx, ty int) {
 		return
 	}
 	next := world.FindNextStep(mt, ps.Pos, world.Pos{X: tx, Y: ty, Z: ps.Pos.Z}, nil, false)
-	if next != ps.Pos {
+	if next != ps.Pos && !(isHub && m.npcAt(next) != nil) {
 		ps.Dir = dirFromDelta(next.X-ps.Pos.X, next.Y-ps.Pos.Y)
 		ps.Pos = m.applyFloorChange(mt, ps, next)
 	}
@@ -501,6 +526,16 @@ func (m *Manager) UseTile(ps *PlayerSession, tx, ty int) {
 			m.broadcastHubState()
 		}
 		return
+	}
+
+	// Right-clicking an NPC opens its dialogue instead of using the tile.
+	if isHub {
+		if npc := m.npcAt(target); npc != nil {
+			ps.mu.Unlock()
+			m.sendNpcDialog(ps, npc, npc.Def.Greeting)
+			m.broadcastHubState()
+			return
+		}
 	}
 
 	// Check if right-clicked tile is a ladder/sewer/stair
@@ -659,6 +694,13 @@ func (m *Manager) LookTile(ps *PlayerSession, tx, ty int) {
 		m.mu.RUnlock()
 	}
 
+	if msg == "" {
+		if isHub {
+			if npc := m.npcAt(target); npc != nil {
+				msg = fmt.Sprintf("You see %s.", npc.Def.Name)
+			}
+		}
+	}
 	if msg == "" {
 		stack := mt.StackAt(target)
 		for i := len(stack) - 1; i >= 0; i-- {
@@ -862,12 +904,22 @@ func (m *Manager) BuyItem(ps *PlayerSession, itemID, count int) error {
 	if !ok || it.Price <= 0 {
 		return fmt.Errorf("item not for sale")
 	}
-	cost := int64(it.Price * count)
 
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
+	shop, _, err := m.shopForSession(ps)
+	if err != nil {
+		return err
+	}
+	if !intIn(shop.Buy, itemID) {
+		return fmt.Errorf("this merchant does not sell that")
+	}
+	cost := int64(it.Price * count)
 	if ps.Char.Gold < cost {
 		return fmt.Errorf("not enough gold (need %d gp)", cost)
+	}
+	if !idle.CanAddToBackpack(ps.Char, m.DP, itemID, count) {
+		return fmt.Errorf("your backpack is full")
 	}
 	ps.Char.Gold -= cost
 	idle.AddToBackpack(ps.Char, m.DP, itemID, count)
@@ -876,19 +928,33 @@ func (m *Manager) BuyItem(ps *PlayerSession, itemID, count int) error {
 	return nil
 }
 
-func (m *Manager) SellItem(ps *PlayerSession, itemID int) error {
+func (m *Manager) SellItem(ps *PlayerSession, itemID, count int) error {
 	it, ok := m.DP.Items[itemID]
 	if !ok || it.SellValue <= 0 {
 		return fmt.Errorf("item cannot be sold")
 	}
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
+	shop, _, err := m.shopForSession(ps)
+	if err != nil {
+		return err
+	}
+	if !intIn(shop.Sell, itemID) {
+		return fmt.Errorf("this merchant does not buy that")
+	}
 	for i := range ps.Char.Backpack {
 		if ps.Char.Backpack[i].ItemID == itemID {
-			earned := int64(it.SellValue * ps.Char.Backpack[i].Count)
 			qty := ps.Char.Backpack[i].Count
+			if count > 0 && count < qty {
+				qty = count
+			}
+			earned := int64(it.SellValue * qty)
 			ps.Char.Gold += earned
-			ps.Char.Backpack = append(ps.Char.Backpack[:i], ps.Char.Backpack[i+1:]...)
+			if qty >= ps.Char.Backpack[i].Count {
+				ps.Char.Backpack = append(ps.Char.Backpack[:i], ps.Char.Backpack[i+1:]...)
+			} else {
+				ps.Char.Backpack[i].Count -= qty
+			}
 			ps.PendingLogs = append(ps.PendingLogs, fmt.Sprintf("Sold %dx %s for %d gp.", qty, it.Name, earned))
 			_ = m.Store.SaveCharacter(ps.Char)
 			return nil
@@ -970,6 +1036,21 @@ func (m *Manager) broadcastHubState() {
 			Level:     ps.Char.Level,
 		})
 		ps.mu.Unlock()
+	}
+	for _, npc := range m.NPCs {
+		entities = append(entities, EntityState{
+			ID:        "npc-" + npc.Def.ID,
+			Kind:      "npc",
+			Name:      npc.Def.Name,
+			SpriteKey: "npc",
+			OutfitID:  outfitIDOrDefault(npc.Def.OutfitID),
+			X:         npc.Pos.X,
+			Y:         npc.Pos.Y,
+			Z:         npc.Pos.Z,
+			Dir:       npc.Dir,
+			HP:        100,
+			MaxHP:     100,
+		})
 	}
 	m.mu.RUnlock()
 
@@ -1075,7 +1156,10 @@ func (h *HuntInstance) tick() {
 		remaining := h.Loot[:0]
 		for _, drop := range h.Loot {
 			if world.Chebyshev(ps.Pos, world.Pos{X: drop.X, Y: drop.Y}) <= 2 {
-				idle.AddToBackpack(ps.Char, h.mgr.DP, drop.ItemID, drop.Count)
+				if !idle.AddToBackpack(ps.Char, h.mgr.DP, drop.ItemID, drop.Count) {
+					remaining = append(remaining, drop)
+					continue
+				}
 				if it, ok := h.mgr.DP.Items[drop.ItemID]; ok {
 					if it.Type == "currency" {
 						ps.SessionGold += int64(drop.Count)
@@ -1192,6 +1276,7 @@ func (h *HuntInstance) tick() {
 				}
 				ps.Char.MP -= sp.ManaCost
 				ps.SpellCooldown = maxInt(10, sp.CooldownMs/100)
+				db.TrainSkill(ps.Char, "magic", 3)
 				ps.PendingTexts = append(ps.PendingTexts, FloatingText{
 					X: ps.Pos.X, Y: ps.Pos.Y, Text: sp.Words, Color: "#ff9933",
 				})
@@ -1213,6 +1298,7 @@ func (h *HuntInstance) tick() {
 		if nearest.Alive && world.Chebyshev(ps.Pos, nearest.Pos) <= 1 && ps.AttackCooldown == 0 {
 			dmg := h.rollPlayerDamage(ps.Char)
 			h.damageMonster(ps, nearest, dmg, "hit")
+			db.TrainSkill(ps.Char, h.weaponSkillKey(ps.Char), 2)
 			ps.AttackCooldown = 10 // 1 attack/sec
 		}
 	}
@@ -1253,6 +1339,7 @@ func (h *HuntInstance) tick() {
 			rawDmg := mon.Def.MinDamage + h.rng.Intn(maxInt(1, mon.Def.MaxDamage-mon.Def.MinDamage+1))
 			mitigated := maxInt(1, rawDmg-h.playerArmor(ps.Char)/2)
 			ps.Char.HP -= mitigated
+			db.TrainSkill(ps.Char, "shielding", 1)
 			mon.AttackCooldown = maxInt(8, mon.Def.AttackTicks)
 			ps.PendingEffects = append(ps.PendingEffects, VisualEffect{
 				X: ps.Pos.X, Y: ps.Pos.Y, EffectKey: "blood",
@@ -1355,6 +1442,7 @@ func (h *HuntInstance) evaluateSupportRules(ps *PlayerSession) {
 				}
 				heal := sp.MinValue + h.rng.Intn(maxInt(1, sp.MaxValue-sp.MinValue+1)) + ps.Char.Level*2
 				ps.Char.MP -= sp.ManaCost
+				db.TrainSkill(ps.Char, "magic", 2)
 				ps.Char.HP = minInt(ps.Char.MaxHP, ps.Char.HP+heal)
 				ps.HealCooldown = maxInt(10, sp.CooldownMs/100)
 				ps.PendingEffects = append(ps.PendingEffects, VisualEffect{
@@ -1483,9 +1571,37 @@ func (h *HuntInstance) rollPlayerDamage(c *db.Character) int {
 			atk = it.Attack
 		}
 	}
-	maxDmg := atk + c.Level*2
+	skillLevel := 10
+	if sp := c.Skills.ByKey(h.weaponSkillKey(c)); sp != nil {
+		skillLevel = sp.Level
+	}
+	maxDmg := atk + c.Level*2 + skillLevel/2
 	minDmg := maxInt(2, maxDmg/2)
 	return minDmg + h.rng.Intn(maxInt(1, maxDmg-minDmg+1))
+}
+
+func (h *HuntInstance) weaponSkillKey(c *db.Character) string {
+	wID, ok := c.Equipment["weapon"]
+	if !ok {
+		return "fist"
+	}
+	it, ok := h.mgr.DP.Items[wID]
+	if !ok {
+		return "fist"
+	}
+	name := strings.ToLower(it.Name)
+	switch {
+	case strings.Contains(name, "sword") || strings.Contains(name, "blade") || strings.Contains(name, "sabre"):
+		return "sword"
+	case strings.Contains(name, "axe"):
+		return "axe"
+	case strings.Contains(name, "club") || strings.Contains(name, "mace") || strings.Contains(name, "hammer"):
+		return "club"
+	case strings.Contains(name, "bow") || strings.Contains(name, "crossbow") || strings.Contains(name, "spear"):
+		return "distance"
+	default:
+		return "sword"
+	}
 }
 
 func (h *HuntInstance) playerArmor(c *db.Character) int {
@@ -1519,6 +1635,128 @@ func outfitIDOrDefault(id uint32) uint32 {
 	return id
 }
 
+func (m *Manager) npcAt(p world.Pos) *NpcEntity {
+	for _, npc := range m.NPCs {
+		if npc.Pos == p {
+			return npc
+		}
+	}
+	return nil
+}
+
+func (m *Manager) npcByID(id string) *NpcEntity {
+	for _, npc := range m.NPCs {
+		if npc.Def.ID == id {
+			return npc
+		}
+	}
+	return nil
+}
+
+func (m *Manager) nearestNpc(p world.Pos, maxDist int, requireShop bool) *NpcEntity {
+	var best *NpcEntity
+	bestDist := maxDist + 1
+	for _, npc := range m.NPCs {
+		if npc.Pos.Z != p.Z {
+			continue
+		}
+		if requireShop && npc.Def.ShopID == "" {
+			continue
+		}
+		d := world.Chebyshev(p, npc.Pos)
+		if d < bestDist {
+			bestDist = d
+			best = npc
+		}
+	}
+	return best
+}
+
+func (m *Manager) sendNpcDialog(ps *PlayerSession, npc *NpcEntity, text string) {
+	_ = ps.Sender.SendJSON(map[string]any{
+		"type": "npc_dialog",
+		"npc":  npc.Def,
+		"text": text,
+	})
+}
+
+func (m *Manager) OpenNpcShop(ps *PlayerSession, npcID string) error {
+	if ps.Instance != nil {
+		return fmt.Errorf("there are no merchants here")
+	}
+	npc := m.npcByID(npcID)
+	if npc == nil {
+		return fmt.Errorf("unknown merchant")
+	}
+	if npc.Def.ShopID == "" {
+		return fmt.Errorf("%s has nothing to trade", npc.Def.Name)
+	}
+	shop, ok := m.DP.Shops[npc.Def.ShopID]
+	if !ok {
+		return fmt.Errorf("this merchant has no shop configured")
+	}
+	ps.mu.Lock()
+	dist := world.Chebyshev(ps.Pos, npc.Pos)
+	if dist > 4 || ps.Pos.Z != npc.Pos.Z {
+		ps.mu.Unlock()
+		return fmt.Errorf("you are too far away")
+	}
+	ps.OpenShopID = shop.ID
+	ps.OpenNPCID = npc.Def.ID
+	ps.mu.Unlock()
+	_ = ps.Sender.SendJSON(map[string]any{
+		"type":   "open_shop",
+		"shopId": shop.ID,
+		"name":   shop.Name,
+		"npcId":  npc.Def.ID,
+	})
+	return nil
+}
+
+func (m *Manager) RequestShop(ps *PlayerSession) error {
+	if ps.Instance != nil {
+		return fmt.Errorf("there are no merchants here")
+	}
+	ps.mu.Lock()
+	pos := ps.Pos
+	ps.mu.Unlock()
+	npc := m.nearestNpc(pos, 4, true)
+	if npc == nil {
+		return fmt.Errorf("you are not near a merchant")
+	}
+	return m.OpenNpcShop(ps, npc.Def.ID)
+}
+
+func intIn(list []int, value int) bool {
+	for _, v := range list {
+		if v == value {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) shopForSession(ps *PlayerSession) (*datapack.ShopDef, *NpcEntity, error) {
+	if ps.Instance != nil {
+		return nil, nil, fmt.Errorf("you are not trading with a merchant")
+	}
+	if ps.OpenShopID == "" {
+		return nil, nil, fmt.Errorf("you are not trading with a merchant")
+	}
+	shop, ok := m.DP.Shops[ps.OpenShopID]
+	if !ok {
+		return nil, nil, fmt.Errorf("this merchant has no shop configured")
+	}
+	npc := m.npcByID(ps.OpenNPCID)
+	if npc == nil || npc.Def.ShopID != shop.ID {
+		return nil, nil, fmt.Errorf("you are not trading with a merchant")
+	}
+	if world.Chebyshev(ps.Pos, npc.Pos) > 4 || ps.Pos.Z != npc.Pos.Z {
+		return nil, nil, fmt.Errorf("you are too far away")
+	}
+	return &shop, npc, nil
+}
+
 func (m *Manager) SayChat(ps *PlayerSession, text string) {
 	if len(text) == 0 {
 		return
@@ -1534,6 +1772,7 @@ func (m *Manager) SayChat(ps *PlayerSession, text string) {
 		X:        ps.Pos.X,
 		Y:        ps.Pos.Y,
 	}
+	pos := ps.Pos
 	isHub := ps.Instance == nil
 	if !isHub {
 		ps.PendingChats = append(ps.PendingChats, bubble)
@@ -1550,6 +1789,31 @@ func (m *Manager) SayChat(ps *PlayerSession, text string) {
 	}
 	m.mu.RUnlock()
 	m.broadcastHubState()
+
+	// Simple Tibia-style NPC keywords: hi/hello, trade and bye.
+	lower := strings.ToLower(strings.TrimSpace(text))
+	npc := m.nearestNpc(pos, 4, false)
+	if npc == nil {
+		return
+	}
+	switch lower {
+	case "hi", "hello", "oi", "ola", "olá":
+		m.sendNpcDialog(ps, npc, npc.Def.Greeting)
+	case "trade":
+		if npc.Def.ShopID == "" {
+			m.sendNpcDialog(ps, npc, npc.Def.Name+" has nothing to trade.")
+			return
+		}
+		if err := m.OpenNpcShop(ps, npc.Def.ID); err != nil {
+			m.sendNpcDialog(ps, npc, err.Error())
+		}
+	case "bye", "farewell", "tchau", "adeus":
+		ps.mu.Lock()
+		ps.OpenShopID = ""
+		ps.OpenNPCID = ""
+		ps.mu.Unlock()
+		_ = ps.Sender.SendJSON(map[string]any{"type": "npc_close"})
+	}
 }
 
 func (m *Manager) SetTarget(ps *PlayerSession, targetID string) {
@@ -1610,6 +1874,7 @@ func (m *Manager) CastHotkey(ps *PlayerSession, actionType, actionID string) {
 			return
 		}
 		ps.Char.MP -= sp.ManaCost
+		db.TrainSkill(ps.Char, "magic", 3)
 		ps.PendingChats = append(ps.PendingChats, ChatBubble{
 			EntityID: fmt.Sprintf("p-%d", ps.Char.ID),
 			Name:     ps.Char.Name,
@@ -1688,8 +1953,13 @@ func (m *Manager) UnequipSlot(ps *PlayerSession, slot string) {
 	}
 }
 
+var validOutfitIDs = map[uint32]bool{
+	128: true, 129: true, 130: true, 131: true, 132: true, 133: true, 134: true,
+	143: true, 144: true, 145: true, 146: true, 151: true, 152: true,
+}
+
 func (m *Manager) SetOutfit(ps *PlayerSession, outfit db.OutfitSpec) {
-	if outfit.ID == 0 {
+	if !validOutfitIDs[outfit.ID] {
 		outfit.ID = 128
 	}
 	ps.mu.Lock()

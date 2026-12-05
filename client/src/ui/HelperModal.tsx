@@ -35,8 +35,11 @@ export const HelperModal: React.FC<Props> = ({ initialTab, rules, datapack, onUp
 
   return (
     <FloatingWindow
+      windowId="helper"
       title={`Idle Helper — Preset ${rules.activePreset + 1} (${presets[rules.activePreset]?.name ?? "Custom"})`}
       width={420}
+      initialX={Math.max(20, Math.round(window.innerWidth * 0.28))}
+      initialY={90}
       onClose={onClose}
     >
         <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 4 }}>

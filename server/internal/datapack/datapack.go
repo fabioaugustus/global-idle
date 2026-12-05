@@ -89,6 +89,24 @@ type MapFile struct {
 	Floors   map[string][][][]uint32 `json:"floors,omitempty"` // Multi-floor OTBM Client IDs keyed by z ("4".."10")
 }
 
+type NpcDef struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	OutfitID uint32 `json:"outfitId"`
+	X        int    `json:"x"`
+	Y        int    `json:"y"`
+	Z        int    `json:"z"`
+	ShopID   string `json:"shopId,omitempty"`
+	Greeting string `json:"greeting,omitempty"`
+}
+
+type ShopDef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Buy  []int  `json:"buy"`
+	Sell []int  `json:"sell"`
+}
+
 type CanaryInteractions struct {
 	Doors         map[uint32]uint32
 	LockedDoors   map[uint32]bool
@@ -119,6 +137,8 @@ type Datapack struct {
 	FloorChanges map[uint32]string
 	Interactions CanaryInteractions
 	ItemMeta     map[uint32]CanaryItemMeta
+	NPCs         []NpcDef
+	Shops        map[string]ShopDef
 	OTBMPath     string
 }
 
@@ -129,6 +149,7 @@ func Load(dir string) (*Datapack, error) {
 		Spells:       make(map[string]SpellDef),
 		Hunts:        make(map[string]HuntDef),
 		Maps:         make(map[string]*MapFile),
+		Shops:        make(map[string]ShopDef),
 		BlockingIDs:  make(map[uint32]bool),
 		GroundIDs:    make(map[uint32]bool),
 		FloorChanges: make(map[uint32]string),
@@ -186,6 +207,19 @@ func Load(dir string) (*Datapack, error) {
 	otbmCandidate := filepath.Join(mapsDir, "canary.otbm")
 	if _, err := os.Stat(otbmCandidate); err == nil {
 		dp.OTBMPath = otbmCandidate
+	}
+
+	// Optional NPC and shop definitions (hub merchants, dialogues and trade lists)
+	if b, err := os.ReadFile(filepath.Join(dir, "npcs.json")); err == nil {
+		_ = json.Unmarshal(b, &dp.NPCs)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "shops.json")); err == nil {
+		var shops []ShopDef
+		if json.Unmarshal(b, &shops) == nil {
+			for _, shop := range shops {
+				dp.Shops[shop.ID] = shop
+			}
+		}
 	}
 
 	// Load floorchange stairs/ramps/holes map if present

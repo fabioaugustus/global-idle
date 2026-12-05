@@ -133,20 +133,36 @@ func SimulateOffline(char *db.Character, dp *datapack.Datapack, maxHours float64
 	}
 }
 
-func AddToBackpack(char *db.Character, dp *datapack.Datapack, itemID, count int) {
+func CanAddToBackpack(char *db.Character, dp *datapack.Datapack, itemID, count int) bool {
+	if it, ok := dp.Items[itemID]; ok && it.Type == "currency" {
+		return true
+	}
+	if it, ok := dp.Items[itemID]; ok && it.Stackable {
+		for i := range char.Backpack {
+			if char.Backpack[i].ItemID == itemID {
+				return true
+			}
+		}
+	}
+	return len(char.Backpack) < 20
+}
+
+func AddToBackpack(char *db.Character, dp *datapack.Datapack, itemID, count int) bool {
 	if it, ok := dp.Items[itemID]; ok && it.Type == "currency" {
 		char.Gold += int64(count)
-		return
+		return true
 	}
 	for i := range char.Backpack {
 		if char.Backpack[i].ItemID == itemID {
 			if it, ok := dp.Items[itemID]; ok && it.Stackable {
 				char.Backpack[i].Count += count
-				return
+				return true
 			}
 		}
 	}
 	if len(char.Backpack) < 20 {
 		char.Backpack = append(char.Backpack, db.ItemStack{ItemID: itemID, Count: count})
+		return true
 	}
+	return false
 }
